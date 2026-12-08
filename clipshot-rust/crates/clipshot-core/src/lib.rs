@@ -6,3 +6,4 @@
 pub mod docking;
 pub mod geometry;
 pub mod selection;
+pub mod windows;
