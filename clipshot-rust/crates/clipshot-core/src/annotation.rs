@@ -7,6 +7,7 @@
 
 use crate::geometry::{PixelRect, Point, Rect, Size};
 use crate::selection::{Corner, Edge};
+use crate::undo::History;
 
 /// No object can be smaller than this on its longest side, in image pixels
 /// at scale 1 (A6).
@@ -714,12 +715,23 @@ pub struct Document {
     scale: f64,
     state: DocState,
     next_id: ObjectId,
+    history: History<DocState>,
+    /// State when a drag began; the whole drag becomes one undo step.
+    editing: Option<DocState>,
+    /// State when last saved or copied, for "Discard Annotations?" (ED-27).
+    saved: DocState,
 }
 
 impl Document {
     /// `scale` is the capture's device scale; default stroke and text sizes
     /// grow with it (ED-30).
     pub fn new(width: u32, height: u32, scale: f64) -> Self {
+        let state = DocState {
+            objects: Vec::new(),
+            crop: None,
+            step_start: 1,
+            step_format: StepFormat::Numbers,
+        };
         Self {
             width,
             height,
@@ -728,13 +740,11 @@ impl Document {
             } else {
                 1.0
             },
-            state: DocState {
-                objects: Vec::new(),
-                crop: None,
-                step_start: 1,
-                step_format: StepFormat::Numbers,
-            },
+            saved: state.clone(),
+            state,
             next_id: 1,
+            history: History::default(),
+            editing: None,
         }
     }
 
@@ -764,19 +774,19 @@ impl Document {
     }
 
     /// Adds an object on top and returns its id.
-    pub fn add(&mut self, shape: Shape, style: Style) -> ObjectId {
+    fn add_raw(&mut self, shape: Shape, style: Style) -> ObjectId {
         let id = self.next_id;
         self.next_id += 1;
         self.state.objects.push(Object { id, shape, style });
         id
     }
 
-    pub fn remove(&mut self, id: ObjectId) -> Option<Object> {
+    fn remove_raw(&mut self, id: ObjectId) -> Option<Object> {
         let i = self.index(id)?;
         Some(self.state.objects.remove(i))
     }
 
-    pub fn set_shape(&mut self, id: ObjectId, shape: Shape) -> bool {
+    fn set_shape_raw(&mut self, id: ObjectId, shape: Shape) -> bool {
         match self.index(id) {
             Some(i) if self.state.objects[i].shape != shape => {
                 self.state.objects[i].shape = shape;
@@ -786,7 +796,7 @@ impl Document {
         }
     }
 
-    pub fn set_style(&mut self, id: ObjectId, style: Style) -> bool {
+    fn set_style_raw(&mut self, id: ObjectId, style: Style) -> bool {
         match self.index(id) {
             Some(i) if self.state.objects[i].style != style => {
                 self.state.objects[i].style = style;
@@ -796,7 +806,7 @@ impl Document {
         }
     }
 
-    pub fn duplicate(&mut self, id: ObjectId) -> Option<ObjectId> {
+    fn duplicate_raw(&mut self, id: ObjectId) -> Option<ObjectId> {
         let i = self.index(id)?;
         let mut shape = self.state.objects[i].shape.clone();
         let style = self.state.objects[i].style;
@@ -816,7 +826,7 @@ impl Document {
     }
 
     /// Moves an object within the stacking order. Returns whether it moved.
-    pub fn restack(&mut self, id: ObjectId, order: Order) -> bool {
+    fn restack_raw(&mut self, id: ObjectId, order: Order) -> bool {
         let Some(i) = self.index(id) else {
             return false;
         };
@@ -833,6 +843,132 @@ impl Document {
         let o = self.state.objects.remove(i);
         self.state.objects.insert(target, o);
         true
+    }
+
+    /// Runs one change; records it as an undo step if it changed anything
+    /// and no drag is in progress.
+    fn change<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let before = self.state.clone();
+        let result = f(self);
+        if self.editing.is_none() && self.state != before {
+            self.history.record(before);
+        }
+        result
+    }
+
+    /// Adds an object on top and returns its id. One undo step.
+    pub fn add(&mut self, shape: Shape, style: Style) -> ObjectId {
+        self.change(|d| d.add_raw(shape, style))
+    }
+
+    /// Deletes an object. One undo step.
+    pub fn remove(&mut self, id: ObjectId) -> Option<Object> {
+        self.change(|d| d.remove_raw(id))
+    }
+
+    /// Deletes every object. One undo step.
+    pub fn remove_all(&mut self) -> bool {
+        self.change(|d| !std::mem::take(&mut d.state.objects).is_empty())
+    }
+
+    /// Replaces an object's geometry (move, resize, text edit). One undo
+    /// step on its own; inside [`Document::begin_edit`] it joins the drag.
+    pub fn set_shape(&mut self, id: ObjectId, shape: Shape) -> bool {
+        self.change(|d| d.set_shape_raw(id, shape))
+    }
+
+    /// Restyles an object. One undo step.
+    pub fn set_style(&mut self, id: ObjectId, style: Style) -> bool {
+        self.change(|d| d.set_style_raw(id, style))
+    }
+
+    /// Copies an object just above the original, offset. One undo step.
+    pub fn duplicate(&mut self, id: ObjectId) -> Option<ObjectId> {
+        self.change(|d| d.duplicate_raw(id))
+    }
+
+    /// Moves an object in the stacking order. One undo step if it moved.
+    pub fn restack(&mut self, id: ObjectId, order: Order) -> bool {
+        self.change(|d| d.restack_raw(id, order))
+    }
+
+    /// Sets what the next step marker shows. One undo step.
+    pub fn set_next_step(&mut self, next: u32) -> bool {
+        self.change(|d| d.set_next_step_raw(next))
+    }
+
+    pub fn set_step_format(&mut self, format: StepFormat) -> bool {
+        self.change(|d| d.set_step_format_raw(format))
+    }
+
+    /// Applies or removes a crop. One undo step.
+    pub fn set_crop(&mut self, crop: Option<PixelRect>) -> bool {
+        self.change(|d| d.set_crop_raw(crop))
+    }
+
+    /// Starts a drag: changes until [`Document::end_edit`] form one step.
+    pub fn begin_edit(&mut self) {
+        if self.editing.is_none() {
+            self.editing = Some(self.state.clone());
+        }
+    }
+
+    /// Ends a drag. Returns whether it changed anything (and was recorded).
+    pub fn end_edit(&mut self) -> bool {
+        match self.editing.take() {
+            Some(before) if before != self.state => {
+                self.history.record(before);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Abandons a drag and puts everything back (Esc during a drag).
+    pub fn cancel_edit(&mut self) {
+        if let Some(before) = self.editing.take() {
+            self.state = before;
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    pub fn undo(&mut self) -> bool {
+        self.end_edit();
+        match self.history.undo(self.state.clone()) {
+            Some(previous) => {
+                self.state = previous;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn redo(&mut self) -> bool {
+        self.end_edit();
+        match self.history.redo(self.state.clone()) {
+            Some(next) => {
+                self.state = next;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Call after a copy or save of the current state.
+    pub fn mark_saved(&mut self) {
+        self.saved = self.state.clone();
+    }
+
+    /// True when the marks differ from what was last saved or copied.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.state != self.saved
     }
 
     /// The topmost object under `p`. The selected object, if any, wins
@@ -874,7 +1010,7 @@ impl Document {
         self.state.step_start + self.steps().count() as u32
     }
 
-    pub fn set_next_step(&mut self, next: u32) -> bool {
+    fn set_next_step_raw(&mut self, next: u32) -> bool {
         let count = self.steps().count() as u32;
         let start = next.saturating_sub(count).max(1);
         let changed = start != self.state.step_start;
@@ -882,13 +1018,13 @@ impl Document {
         changed
     }
 
-    pub fn set_step_format(&mut self, format: StepFormat) -> bool {
+    fn set_step_format_raw(&mut self, format: StepFormat) -> bool {
         let changed = format != self.state.step_format;
         self.state.step_format = format;
         changed
     }
 
-    pub fn set_crop(&mut self, crop: Option<PixelRect>) -> bool {
+    fn set_crop_raw(&mut self, crop: Option<PixelRect>) -> bool {
         let crop = crop.and_then(|c| {
             let full = Rect::new(0.0, 0.0, f64::from(self.width), f64::from(self.height));
             c.to_rect()
@@ -1555,5 +1691,156 @@ mod tests {
         };
         assert_eq!(step.bounds(doc.scale()).w, 60.0);
         assert_eq!(Document::new(10, 10, f64::NAN).scale(), 1.0);
+    }
+
+    fn ids(doc: &Document) -> Vec<ObjectId> {
+        doc.objects().iter().map(|o| o.id).collect()
+    }
+
+    /// Python app bug A1: clicking an object raised it, and undo removed
+    /// the topmost object, so undo deleted whatever was clicked last.
+    #[test]
+    fn undo_after_clicking_the_oldest_object_undoes_the_last_change() {
+        let mut doc = Document::new(800, 600, 1.0);
+        let a = doc.add(rect_shape(0.0, 0.0, 100.0, 100.0), Style::default());
+        let b = doc.add(rect_shape(200.0, 0.0, 100.0, 100.0), Style::default());
+        let c = doc.add(rect_shape(400.0, 0.0, 100.0, 100.0), Style::default());
+        // Click the oldest object.
+        assert_eq!(doc.hit_test(pt(0.0, 50.0), 2.0, None), Some(a));
+        assert!(doc.undo());
+        assert_eq!(ids(&doc), vec![a, b]);
+        assert!(doc.redo());
+        assert_eq!(ids(&doc), vec![a, b, c]);
+    }
+
+    /// Python app bug A1: a delete could not be undone.
+    #[test]
+    fn a_delete_can_be_undone_in_place() {
+        let mut doc = Document::new(800, 600, 1.0);
+        let a = doc.add(rect_shape(0.0, 0.0, 100.0, 100.0), Style::default());
+        let b = doc.add(rect_shape(200.0, 0.0, 100.0, 100.0), Style::default());
+        let c = doc.add(rect_shape(400.0, 0.0, 100.0, 100.0), Style::default());
+        let removed = doc.remove(b).unwrap();
+        assert_eq!(ids(&doc), vec![a, c]);
+        assert!(doc.undo());
+        assert_eq!(ids(&doc), vec![a, b, c]);
+        assert_eq!(doc.object(b), Some(&removed));
+    }
+
+    #[test]
+    fn a_drag_is_one_step() {
+        let mut doc = Document::new(800, 600, 1.0);
+        let a = doc.add(rect_shape(0.0, 0.0, 100.0, 100.0), Style::default());
+        doc.begin_edit();
+        for x in 1..=20 {
+            doc.set_shape(a, rect_shape(f64::from(x), 0.0, 100.0, 100.0));
+        }
+        assert!(doc.end_edit());
+        assert!(doc.undo());
+        assert_eq!(
+            doc.object(a).unwrap().shape,
+            rect_shape(0.0, 0.0, 100.0, 100.0)
+        );
+        assert!(doc.undo(), "the add is the step before the drag");
+        assert!(doc.objects().is_empty());
+    }
+
+    #[test]
+    fn a_drag_that_changes_nothing_records_nothing() {
+        let mut doc = Document::new(800, 600, 1.0);
+        let a = doc.add(rect_shape(0.0, 0.0, 100.0, 100.0), Style::default());
+        doc.begin_edit();
+        doc.set_shape(a, rect_shape(0.0, 0.0, 100.0, 100.0));
+        assert!(!doc.end_edit());
+        assert!(doc.undo());
+        assert!(doc.objects().is_empty());
+        assert!(!doc.can_undo());
+    }
+
+    #[test]
+    fn cancelling_a_drag_puts_it_back() {
+        let mut doc = Document::new(800, 600, 1.0);
+        let a = doc.add(rect_shape(0.0, 0.0, 100.0, 100.0), Style::default());
+        doc.begin_edit();
+        doc.set_shape(a, rect_shape(50.0, 50.0, 100.0, 100.0));
+        doc.cancel_edit();
+        assert_eq!(
+            doc.object(a).unwrap().shape,
+            rect_shape(0.0, 0.0, 100.0, 100.0)
+        );
+        assert!(!doc.end_edit());
+    }
+
+    #[test]
+    fn each_kind_of_change_is_one_step() {
+        let mut doc = Document::new(800, 600, 1.0);
+        let a = doc.add(rect_shape(0.0, 0.0, 100.0, 100.0), Style::default());
+        let b = doc.add(rect_shape(10.0, 10.0, 100.0, 100.0), Style::default());
+        let original = doc.state().clone();
+
+        // Resize as a single call (e.g. from the keyboard).
+        assert!(doc.set_shape(a, rect_shape(0.0, 0.0, 150.0, 100.0)));
+        // Restyle.
+        let red_fill = Style {
+            fill: Fill::Solid,
+            ..Style::default()
+        };
+        assert!(doc.set_style(a, red_fill));
+        // Stacking order; a no-op is not a step.
+        assert!(doc.restack(a, Order::Front));
+        assert!(!doc.restack(a, Order::Front));
+        // Crop.
+        assert!(doc.set_crop(Some(PixelRect::new(0, 0, 400, 300))));
+        // Duplicate and delete all.
+        assert!(doc.duplicate(b).is_some());
+        assert!(doc.remove_all());
+
+        let mut steps = 0;
+        while doc.undo() {
+            steps += 1;
+            if doc.state() == &original {
+                break;
+            }
+        }
+        assert_eq!(steps, 6);
+    }
+
+    #[test]
+    fn a_new_change_clears_redo() {
+        let mut doc = Document::new(800, 600, 1.0);
+        doc.add(rect_shape(0.0, 0.0, 100.0, 100.0), Style::default());
+        doc.undo();
+        assert!(doc.can_redo());
+        doc.add(rect_shape(0.0, 0.0, 50.0, 50.0), Style::default());
+        assert!(!doc.can_redo());
+        assert!(!doc.redo());
+    }
+
+    #[test]
+    fn undo_is_capped_at_fifty_steps() {
+        let mut doc = Document::new(800, 600, 1.0);
+        for i in 0..60 {
+            doc.add(rect_shape(f64::from(i), 0.0, 10.0, 10.0), Style::default());
+        }
+        let mut steps = 0;
+        while doc.undo() {
+            steps += 1;
+        }
+        assert_eq!(steps, crate::undo::UNDO_LIMIT);
+        assert_eq!(doc.objects().len(), 10);
+    }
+
+    #[test]
+    fn unsaved_changes() {
+        let mut doc = Document::new(800, 600, 1.0);
+        assert!(!doc.has_unsaved_changes());
+        let a = doc.add(rect_shape(0.0, 0.0, 100.0, 100.0), Style::default());
+        assert!(doc.has_unsaved_changes());
+        doc.mark_saved();
+        assert!(!doc.has_unsaved_changes());
+        doc.remove(a);
+        assert!(doc.has_unsaved_changes());
+        doc.undo();
+        assert!(!doc.has_unsaved_changes());
     }
 }

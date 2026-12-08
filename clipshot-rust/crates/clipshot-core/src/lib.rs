@@ -7,4 +7,5 @@ pub mod annotation;
 pub mod docking;
 pub mod geometry;
 pub mod selection;
+pub mod undo;
 pub mod windows;
