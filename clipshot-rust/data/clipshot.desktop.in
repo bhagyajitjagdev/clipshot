@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=@NAME@
+Comment=Capture and annotate screenshots
+Exec="@BINARY@"
+Icon=@APP_ID@
+Terminal=false
+Categories=Utility;GTK;GNOME;
+Keywords=screenshot;capture;snip;annotate;
+StartupNotify=true
+DBusActivatable=true

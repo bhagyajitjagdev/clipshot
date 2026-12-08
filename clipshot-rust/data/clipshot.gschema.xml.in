@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <!-- Keys are added in tasks 1.9 and 2.8. -->
+  <schema id="@APP_ID@" path="@SCHEMA_PATH@">
+  </schema>
+</schemalist>

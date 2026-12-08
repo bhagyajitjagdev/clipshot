@@ -1,0 +1,58 @@
+# Clipshot build helpers. Paths are worked out from this file's location,
+# so the Makefile keeps working after the project folder moves.
+
+ROOT := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
+DATA_HOME ?= $(or $(XDG_DATA_HOME),$(HOME)/.local/share)
+
+DEVEL_ID   := io.github.bhagyajitjagdev.Clipshot.Devel
+DEVEL_NAME := Clipshot (Development)
+DEVEL_PATH := /io/github/bhagyajitjagdev/Clipshot/Devel/
+DEVEL_BIN  := $(ROOT)/target/debug/clipshot
+
+DEVEL_DESKTOP := $(DATA_HOME)/applications/$(DEVEL_ID).desktop
+DEVEL_SERVICE := $(DATA_HOME)/dbus-1/services/$(DEVEL_ID).service
+DEVEL_SCHEMA  := $(DATA_HOME)/glib-2.0/schemas/$(DEVEL_ID).gschema.xml
+DEVEL_ICON    := $(DATA_HOME)/icons/hicolor/scalable/apps/$(DEVEL_ID).svg
+SCHEMA_DIR    := $(DATA_HOME)/glib-2.0/schemas
+
+# The session bus only notices new service files after a reload.
+RELOAD_BUS = gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+	--method org.freedesktop.DBus.ReloadConfig >/dev/null
+
+# Fill a template: $(call fill,template,app-id,name,binary,schema-path)
+fill = sed -e 's|@APP_ID@|$(2)|g' -e 's|@NAME@|$(3)|g' -e 's|@BINARY@|$(4)|g' -e 's|@SCHEMA_PATH@|$(5)|g' $(1)
+
+.PHONY: build gate dev-install dev-uninstall
+
+build:
+	cd "$(ROOT)" && cargo build -p clipshot
+
+gate:
+	cd "$(ROOT)" && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+
+# Installs the development build's desktop file, D-Bus service, settings
+# schema and icon under ~/.local/share, pointing at target/debug/clipshot.
+dev-install: build
+	install -d "$(dir $(DEVEL_DESKTOP))" "$(dir $(DEVEL_SERVICE))" "$(SCHEMA_DIR)" "$(dir $(DEVEL_ICON))"
+	$(call fill,"$(ROOT)/data/clipshot.desktop.in",$(DEVEL_ID),$(DEVEL_NAME),$(DEVEL_BIN),) > "$(DEVEL_DESKTOP)"
+	$(call fill,"$(ROOT)/data/clipshot.service.in",$(DEVEL_ID),$(DEVEL_NAME),$(DEVEL_BIN),) > "$(DEVEL_SERVICE)"
+	$(call fill,"$(ROOT)/data/clipshot.gschema.xml.in",$(DEVEL_ID),,,$(DEVEL_PATH)) > "$(DEVEL_SCHEMA)"
+	install -m 644 "$(ROOT)/data/icons/clipshot-devel.svg" "$(DEVEL_ICON)"
+	desktop-file-validate "$(DEVEL_DESKTOP)"
+	glib-compile-schemas --strict "$(SCHEMA_DIR)"
+	@$(RELOAD_BUS)
+
+# Removes exactly the files dev-install created. The compiled schema cache
+# is rebuilt, or removed when no other schema is left in the folder.
+dev-uninstall:
+	rm -f "$(DEVEL_DESKTOP)" "$(DEVEL_SERVICE)" "$(DEVEL_SCHEMA)" "$(DEVEL_ICON)"
+	@if [ -d "$(SCHEMA_DIR)" ]; then \
+	  if ls "$(SCHEMA_DIR)"/*.gschema.xml >/dev/null 2>&1; then \
+	    glib-compile-schemas "$(SCHEMA_DIR)"; \
+	  else \
+	    rm -f "$(SCHEMA_DIR)/gschemas.compiled"; \
+	    rmdir --ignore-fail-on-non-empty "$(SCHEMA_DIR)" "$(DATA_HOME)/glib-2.0"; \
+	  fi; \
+	fi
+	-@rmdir --ignore-fail-on-non-empty "$(dir $(DEVEL_SERVICE))" "$(DATA_HOME)/dbus-1" 2>/dev/null
+	@$(RELOAD_BUS)

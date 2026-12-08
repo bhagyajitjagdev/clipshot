@@ -1,7 +1,7 @@
 mod config;
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
 
 /// Oldest toolkit versions the app supports (F-02). The Cargo features
 /// `v4_20` and `v1_8` keep newer API out of the build; this check gives a
@@ -63,11 +63,21 @@ fn main() -> glib::ExitCode {
 
     // libadwaita can only report its version once GTK is initialised, which
     // happens in the startup handler, so the check runs here.
-    app.connect_startup(|_| {
+    app.connect_startup(|app| {
         if let Some(message) = toolkit_too_old() {
             eprintln!("{message}");
             std::process::exit(1);
         }
+        // One resident process (R1): stay running after the last window
+        // closes, until the quit action runs.
+        let hold = app.hold();
+        let quit = gio::ActionEntry::builder("quit")
+            .activate(move |app: &adw::Application, _, _| {
+                let _keep = &hold;
+                app.quit();
+            })
+            .build();
+        app.add_action_entries([quit]);
     });
 
     app.connect_activate(|_| {});
