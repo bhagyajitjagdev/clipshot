@@ -4,3 +4,4 @@
 //! of it is covered by plain unit tests.
 
 pub mod geometry;
+pub mod selection;

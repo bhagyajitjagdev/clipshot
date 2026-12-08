@@ -341,7 +341,10 @@ mod tests {
             map.crop(Rect::new(10.0, 20.0, 100.0, 50.0)),
             Some(PixelRect::new(10, 20, 100, 50))
         );
-        assert_eq!(map.monitor_slice(&m[0]), Some(PixelRect::new(0, 0, 2560, 1080)));
+        assert_eq!(
+            map.monitor_slice(&m[0]),
+            Some(PixelRect::new(0, 0, 2560, 1080))
+        );
     }
 
     #[test]
@@ -384,7 +387,10 @@ mod tests {
         // Mutter rounds the capture size: roundf(1707 * 1.5) = 2561.
         let m = [monitor("eDP-1", 0.0, 0.0, 1707.0, 960.0, 1.5)];
         let map = ImageMap::new(&m, 2561, 1440).unwrap();
-        assert_eq!(map.monitor_slice(&m[0]), Some(PixelRect::new(0, 0, 2561, 1440)));
+        assert_eq!(
+            map.monitor_slice(&m[0]),
+            Some(PixelRect::new(0, 0, 2561, 1440))
+        );
     }
 
     #[test]
@@ -395,8 +401,14 @@ mod tests {
         ];
         let map = ImageMap::new(&m, 4480, 1440).unwrap();
         assert_eq!(map.layout(), Rect::new(0.0, 0.0, 4480.0, 1440.0));
-        assert_eq!(map.monitor_slice(&m[0]), Some(PixelRect::new(0, 0, 1920, 1080)));
-        assert_eq!(map.monitor_slice(&m[1]), Some(PixelRect::new(1920, 0, 2560, 1440)));
+        assert_eq!(
+            map.monitor_slice(&m[0]),
+            Some(PixelRect::new(0, 0, 1920, 1080))
+        );
+        assert_eq!(
+            map.monitor_slice(&m[1]),
+            Some(PixelRect::new(1920, 0, 2560, 1440))
+        );
         // A selection across the seam crops both parts.
         assert_eq!(
             map.crop(Rect::new(1800.0, 100.0, 300.0, 200.0)),
@@ -411,8 +423,14 @@ mod tests {
             monitor("DP-2", 0.0, 0.0, 2560.0, 1080.0, 1.0),
         ];
         let map = ImageMap::new(&m, 4480, 1080).unwrap();
-        assert_eq!(map.monitor_slice(&m[0]), Some(PixelRect::new(0, 0, 1920, 1080)));
-        assert_eq!(map.monitor_slice(&m[1]), Some(PixelRect::new(1920, 0, 2560, 1080)));
+        assert_eq!(
+            map.monitor_slice(&m[0]),
+            Some(PixelRect::new(0, 0, 1920, 1080))
+        );
+        assert_eq!(
+            map.monitor_slice(&m[1]),
+            Some(PixelRect::new(1920, 0, 2560, 1080))
+        );
         assert_eq!(map.pixel_at(Point::new(-1.0, 0.0)), Some((1919, 0)));
     }
 
@@ -426,7 +444,10 @@ mod tests {
         ];
         let map = ImageMap::new(&m, 7680, 2160).unwrap();
         assert_eq!(map.scale(), 2.0);
-        assert_eq!(map.monitor_slice(&m[1]), Some(PixelRect::new(3840, 0, 3840, 2160)));
+        assert_eq!(
+            map.monitor_slice(&m[1]),
+            Some(PixelRect::new(3840, 0, 3840, 2160))
+        );
 
         let on_low = Rect::new(2000.0, 100.0, 400.0, 300.0);
         assert_eq!(map.crop(on_low), Some(PixelRect::new(4000, 200, 800, 600)));
