@@ -345,7 +345,7 @@ fn clipboard_window(app: &gtk::Application, token: Option<String>) {
     let window = gtk::ApplicationWindow::new(app);
     window.set_default_size(420, 200);
     window.set_title(Some("Clipboard test"));
-    let button = gtk::Button::with_label("Copy Test Image");
+    let button = gtk::Button::with_label("Press Enter to Copy");
     button.set_margin_top(60);
     button.set_margin_bottom(60);
     button.set_margin_start(60);
@@ -380,15 +380,22 @@ fn clipboard_window(app: &gtk::Application, token: Option<String>) {
             glib::timeout_add_local_once(Duration::from_millis(500), move || window.close());
         }
     };
-    window.connect_is_active_notify({
+    // Copy only after an input event, as the overlay will: Mutter ignores a
+    // selection whose serial is older than the current one.
+    window.connect_is_active_notify(|w| log(format!("clipboard window active: {}", w.is_active())));
+    let keys = gtk::EventControllerKey::new();
+    keys.connect_key_pressed({
         let copy = copy.clone();
-        move |w| {
-            log(format!("clipboard window active: {}", w.is_active()));
-            if w.is_active() {
+        move |_, key, _, _| {
+            log(format!("key {:?}", key.name().map(|n| n.to_string()).unwrap_or_default()));
+            if key == gdk::Key::Return || key == gdk::Key::KP_Enter {
                 copy();
+                return glib::Propagation::Stop;
             }
+            glib::Propagation::Proceed
         }
     });
+    window.add_controller(keys);
     button.connect_clicked(move |_| copy());
     if let Some(token) = token {
         window.set_startup_id(&token);
