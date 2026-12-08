@@ -1,0 +1,19 @@
+[package]
+name = "clipshot"
+description = "Screenshot capture and annotation for GNOME"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "clipshot"
+path = "src/main.rs"
+
+[dependencies]
+gtk.workspace = true
+adw.workspace = true
+
+[lints]
+workspace = true

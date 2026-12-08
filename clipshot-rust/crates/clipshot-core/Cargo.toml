@@ -1,0 +1,13 @@
+[package]
+name = "clipshot-core"
+description = "Display-free logic for Clipshot: geometry, selection, annotation model, undo, pixel effects, naming"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

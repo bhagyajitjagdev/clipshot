@@ -1,0 +1,4 @@
+//! Display-free logic for Clipshot.
+//!
+//! Nothing in this crate links GTK, opens a window or talks to D-Bus, so all
+//! of it is covered by plain unit tests.

@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/clipshot-core", "crates/clipshot"]
+
+[workspace.package]
+version = "0.9.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+repository = "https://github.com/bhagyajitjagdev/clipshot"
+
+[workspace.dependencies]
+# Minimum runtime versions are enforced here: never enable a newer feature.
+gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# Rule 6 of the build plan: failures become notifications, not panics.
+unwrap_used = "warn"
+expect_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
