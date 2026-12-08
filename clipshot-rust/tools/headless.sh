@@ -25,7 +25,18 @@ display="clipshot-headless-$$"
 broker=""
 compositor=""
 
+# Guard: the session's own display variables must be the same afterwards.
+session_env() { systemctl --user show-environment 2>/dev/null | grep -E '^(WAYLAND_DISPLAY|DISPLAY)=' || true; }
+env_before=$(session_env)
+
 cleanup() {
+    env_after=$(session_env)
+    if [ "$env_before" != "$env_after" ]; then
+        echo "$0: the session environment changed; restoring it" >&2
+        printf '%s\n' "$env_before" | while IFS= read -r line; do
+            [ -n "$line" ] && systemctl --user set-environment "$line"
+        done
+    fi
     [ -n "$compositor" ] && kill "$compositor" 2>/dev/null && wait "$compositor" 2>/dev/null
     [ -n "$broker" ] && kill "$broker" 2>/dev/null && wait "$broker" 2>/dev/null
     rm -rf "$dir"
@@ -42,6 +53,11 @@ cat > "$dir/bus.conf" <<'CONF'
   <policy context="default">
     <allow send_destination="*"/>
     <allow own="*"/>
+    <!-- mutter sends its WAYLAND_DISPLAY here, and dbus-broker-launch would
+         forward it to the user's real systemd manager, breaking every app
+         the session starts afterwards. -->
+    <deny send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus"
+          send_member="UpdateActivationEnvironment"/>
   </policy>
 </busconfig>
 CONF

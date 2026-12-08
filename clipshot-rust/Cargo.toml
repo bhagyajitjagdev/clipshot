@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/clipshot-core", "crates/clipshot"]
+members = ["crates/clipshot-core", "crates/clipshot", "spikes"]
 
 [workspace.package]
 version = "0.9.0"
@@ -16,6 +16,7 @@ adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
 # ashpd 0.13 and ksni 0.3 both use zbus 5 (ashpd 0.14 moved to zbus 6).
 # Both run on async-io, never tokio, so one zbus runtime serves the tree.
 ashpd = { version = "=0.13.13", default-features = false, features = ["async-io", "screenshot", "global_shortcuts"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 ksni = { version = "=0.3.8", default-features = false, features = ["async-io"] }
 
 [workspace.lints.cargo]
