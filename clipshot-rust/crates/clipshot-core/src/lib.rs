@@ -9,5 +9,6 @@ pub mod geometry;
 pub mod naming;
 pub mod pixels;
 pub mod selection;
+pub mod settings;
 pub mod undo;
 pub mod windows;

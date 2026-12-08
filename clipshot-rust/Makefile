@@ -22,13 +22,18 @@ RELOAD_BUS = gdbus call --session --dest org.freedesktop.DBus --object-path /org
 # Fill a template: $(call fill,template,app-id,name,binary,schema-path)
 fill = sed -e 's|@APP_ID@|$(2)|g' -e 's|@NAME@|$(3)|g' -e 's|@BINARY@|$(4)|g' -e 's|@SCHEMA_PATH@|$(5)|g' $(1)
 
-.PHONY: build gate dev-install dev-uninstall ui-dump
+.PHONY: build gate schema dev-install dev-uninstall ui-dump
 
 build:
 	cd "$(ROOT)" && cargo build -p clipshot
 
 gate:
 	cd "$(ROOT)" && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+
+# Regenerates the settings schema template from the key list in
+# crates/clipshot-core/src/settings.rs.
+schema:
+	cd "$(ROOT)" && cargo run -q -p clipshot-core --example gen_schema > data/clipshot.gschema.xml.in
 
 # Renders every surface with fixture data into target/ui-dump/, inside a
 # private headless compositor (nothing appears on the desktop).

@@ -58,6 +58,9 @@ dependencies = [
 [[package]]
 name = "clipshot-core"
 version = "0.9.0"
+dependencies = [
+ "toml",
+]
 
 [[package]]
 name = "equivalent"
