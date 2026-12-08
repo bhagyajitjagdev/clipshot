@@ -1,0 +1,82 @@
+#!/bin/sh
+# Run a command against a private headless GNOME compositor, so windows it
+# opens never appear on the desktop.
+#
+#   tools/headless.sh COMMAND [ARGS...]
+#
+# Starts a private D-Bus session (dbus-broker with no service folders, so
+# nothing can be auto-started on it) and `mutter --headless` with one
+# virtual monitor, runs COMMAND with WAYLAND_DISPLAY pointing at it, then
+# stops both. Settings are in memory and the config folder is empty, so
+# renders do not depend on the user's own GNOME or GTK settings.
+#
+# HEADLESS_MONITOR sets the virtual monitor size (default 1280x720).
+
+set -eu
+
+[ $# -gt 0 ] || { echo "usage: $0 COMMAND [ARGS...]" >&2; exit 2; }
+for tool in mutter dbus-broker-launch systemd-socket-activate; do
+    command -v "$tool" >/dev/null || { echo "$0: $tool is not installed" >&2; exit 1; }
+done
+
+runtime=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}
+dir=$(mktemp -d "$runtime/clipshot-headless.XXXXXX")
+display="clipshot-headless-$$"
+broker=""
+compositor=""
+
+cleanup() {
+    [ -n "$compositor" ] && kill "$compositor" 2>/dev/null && wait "$compositor" 2>/dev/null
+    [ -n "$broker" ] && kill "$broker" 2>/dev/null && wait "$broker" 2>/dev/null
+    rm -rf "$dir"
+    rm -f "$runtime/$display" "$runtime/$display.lock"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+cat > "$dir/bus.conf" <<'CONF'
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <policy context="default">
+    <allow send_destination="*"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+CONF
+
+# systemd-socket-activate clears the environment; the launcher needs
+# XDG_RUNTIME_DIR to start.
+systemd-socket-activate -E XDG_RUNTIME_DIR -l "$dir/bus.sock" \
+    dbus-broker-launch --scope user --config-file "$dir/bus.conf" \
+    >"$dir/broker.log" 2>&1 &
+broker=$!
+
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/bus.sock"
+export GSETTINGS_BACKEND=memory
+export XDG_CONFIG_HOME="$dir/config"
+mkdir -p "$XDG_CONFIG_HOME/gtk-4.0"
+# GNOME's default title bar layout (close button only), as on a real session.
+printf '[Settings]\ngtk-decoration-layout=appmenu:close\n' >"$XDG_CONFIG_HOME/gtk-4.0/settings.ini"
+# The private bus has no accessibility bus to offer.
+export GTK_A11Y=none
+unset DISPLAY
+
+mutter --headless --wayland --no-x11 \
+    --virtual-monitor "${HEADLESS_MONITOR:-1280x720}" \
+    --wayland-display "$display" >"$dir/mutter.log" 2>&1 &
+compositor=$!
+
+i=0
+until [ -S "$runtime/$display" ]; do
+    i=$((i + 1))
+    if [ $i -gt 100 ] || ! kill -0 "$compositor" 2>/dev/null; then
+        echo "$0: headless compositor did not start:" >&2
+        cat "$dir/mutter.log" "$dir/broker.log" >&2
+        exit 1
+    fi
+    sleep 0.05
+done
+
+WAYLAND_DISPLAY="$display" GDK_BACKEND=wayland "$@"

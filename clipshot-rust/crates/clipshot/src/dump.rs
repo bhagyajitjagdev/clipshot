@@ -1,0 +1,175 @@
+//! `--dump-ui`: render a surface with fixture data to a PNG.
+//!
+//! Meant to run inside `tools/headless.sh`, which provides a private
+//! headless compositor, so nothing appears on the desktop. It also works on
+//! a real display, where the window shows briefly.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::{glib, graphene};
+
+type DumpResult = Result<(i32, i32), String>;
+
+/// Every surface that can be dumped, in the order `all` writes them.
+const SURFACES: &[&str] = &["test"];
+
+pub fn run(surface: &str, out: &Path) -> glib::ExitCode {
+    if let Err(err) = gtk::init() {
+        eprintln!("clipshot: cannot open a display: {err}");
+        return glib::ExitCode::FAILURE;
+    }
+    if let Err(err) = adw::init() {
+        eprintln!("clipshot: cannot initialise libadwaita: {err}");
+        return glib::ExitCode::FAILURE;
+    }
+
+    let jobs: Vec<(&str, PathBuf)> = if surface == "all" {
+        if let Err(err) = std::fs::create_dir_all(out) {
+            eprintln!("clipshot: cannot create {}: {err}", out.display());
+            return glib::ExitCode::FAILURE;
+        }
+        SURFACES
+            .iter()
+            .map(|s| (*s, out.join(format!("{s}.png"))))
+            .collect()
+    } else if SURFACES.contains(&surface) {
+        vec![(surface, out.to_path_buf())]
+    } else {
+        eprintln!(
+            "clipshot: unknown surface {surface:?}; known: all, {}",
+            SURFACES.join(", ")
+        );
+        return glib::ExitCode::FAILURE;
+    };
+
+    let mut failed = false;
+    for (name, path) in jobs {
+        match dump_one(name, &path) {
+            Ok((w, h)) => println!("{name}: {w}x{h} -> {}", path.display()),
+            Err(err) => {
+                eprintln!("clipshot: {name}: {err}");
+                failed = true;
+            }
+        }
+    }
+    if failed {
+        glib::ExitCode::FAILURE
+    } else {
+        glib::ExitCode::SUCCESS
+    }
+}
+
+fn build(surface: &str) -> Option<gtk::Window> {
+    match surface {
+        "test" => Some(test_window()),
+        _ => None,
+    }
+}
+
+/// A plain libadwaita window, used to prove the dump method.
+fn test_window() -> gtk::Window {
+    let page = adw::StatusPage::builder()
+        .icon_name("camera-photo-symbolic")
+        .title("UI Dump Test")
+        .description("Rendered without appearing on the desktop")
+        .build();
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::new());
+    view.set_content(Some(&page));
+    adw::Window::builder()
+        .title("Clipshot")
+        .default_width(640)
+        .default_height(400)
+        .content(&view)
+        .build()
+        .upcast()
+}
+
+/// Shows the window, waits for its first frame, renders it and saves a PNG.
+fn dump_one(surface: &str, path: &Path) -> DumpResult {
+    let window = build(surface).ok_or("no builder for this surface")?;
+    let main_loop = glib::MainLoop::new(None, false);
+    let result: Rc<RefCell<Option<DumpResult>>> = Rc::default();
+
+    window.connect_map({
+        let main_loop = main_loop.clone();
+        let result = result.clone();
+        let path = path.to_path_buf();
+        move |window| {
+            let Some(clock) = window.frame_clock() else {
+                result.replace(Some(Err("window has no frame clock".into())));
+                main_loop.quit();
+                return;
+            };
+            // Render after the first painted frame, once layout is final.
+            let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
+            let id = clock.connect_after_paint({
+                let window = window.clone();
+                let main_loop = main_loop.clone();
+                let result = result.clone();
+                let path = path.clone();
+                let handler = handler.clone();
+                move |clock| {
+                    if let Some(id) = handler.take() {
+                        clock.disconnect(id);
+                    }
+                    let window = window.clone();
+                    let main_loop = main_loop.clone();
+                    let result = result.clone();
+                    let path = path.clone();
+                    glib::idle_add_local_once(move || {
+                        result.replace(Some(render(&window, &path)));
+                        main_loop.quit();
+                    });
+                }
+            });
+            handler.replace(Some(id));
+        }
+    });
+
+    window.present();
+    // The timeout clears its own id when it fires, so only a pending one is removed.
+    let timeout: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
+    let id = glib::timeout_add_local_once(std::time::Duration::from_secs(10), {
+        let main_loop = main_loop.clone();
+        let result = result.clone();
+        let timeout = timeout.clone();
+        move || {
+            timeout.take();
+            result.replace(Some(Err("timed out waiting for the first frame".into())));
+            main_loop.quit();
+        }
+    });
+    timeout.replace(Some(id));
+    main_loop.run();
+    if let Some(id) = timeout.take() {
+        id.remove();
+    }
+    window.destroy();
+    result.take().unwrap_or_else(|| Err("no result".into()))
+}
+
+fn render(window: &gtk::Window, path: &Path) -> DumpResult {
+    let (w, h) = (window.width(), window.height());
+    if w <= 0 || h <= 0 {
+        return Err(format!("window has no size ({w}x{h})"));
+    }
+    let paintable = gtk::WidgetPaintable::new(Some(window));
+    let snapshot = gtk::Snapshot::new();
+    paintable.snapshot(&snapshot, f64::from(w), f64::from(h));
+    let node = snapshot.to_node().ok_or("nothing was drawn")?;
+    let renderer = window.renderer().ok_or("window has no renderer")?;
+    let viewport = graphene::Rect::new(0.0, 0.0, w as f32, h as f32);
+    let texture = renderer.render_texture(&node, Some(&viewport));
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
+    texture
+        .save_to_png(path)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok((w, h))
+}

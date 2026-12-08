@@ -22,13 +22,18 @@ RELOAD_BUS = gdbus call --session --dest org.freedesktop.DBus --object-path /org
 # Fill a template: $(call fill,template,app-id,name,binary,schema-path)
 fill = sed -e 's|@APP_ID@|$(2)|g' -e 's|@NAME@|$(3)|g' -e 's|@BINARY@|$(4)|g' -e 's|@SCHEMA_PATH@|$(5)|g' $(1)
 
-.PHONY: build gate dev-install dev-uninstall
+.PHONY: build gate dev-install dev-uninstall ui-dump
 
 build:
 	cd "$(ROOT)" && cargo build -p clipshot
 
 gate:
 	cd "$(ROOT)" && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+
+# Renders every surface with fixture data into target/ui-dump/, inside a
+# private headless compositor (nothing appears on the desktop).
+ui-dump: build
+	"$(ROOT)/tools/headless.sh" "$(DEVEL_BIN)" --dump-ui all "$(ROOT)/target/ui-dump"
 
 # Installs the development build's desktop file, D-Bus service, settings
 # schema and icon under ~/.local/share, pointing at target/debug/clipshot.

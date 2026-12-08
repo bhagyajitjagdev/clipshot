@@ -1,4 +1,6 @@
+mod cli;
 mod config;
+mod dump;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -40,26 +42,41 @@ fn version_line() -> String {
 }
 
 fn main() -> glib::ExitCode {
+    let args: Vec<_> = std::env::args_os().collect();
+    match cli::parse(&args) {
+        Ok(Some(cli::Command::Version)) => {
+            println!("{}", version_line());
+            return glib::ExitCode::SUCCESS;
+        }
+        Ok(Some(cli::Command::DumpUi { surface, out })) => return dump::run(&surface, &out),
+        Ok(None) => {}
+        Err(message) => {
+            eprintln!("clipshot: {message}");
+            return glib::ExitCode::from(2);
+        }
+    }
+
     let app = adw::Application::builder()
         .application_id(config::APP_ID)
         .build();
 
-    app.add_main_option(
-        "version",
-        glib::Char::from(b'v'),
-        glib::OptionFlags::NONE,
-        glib::OptionArg::None,
-        "Print the version and exit",
-        None,
-    );
-
-    app.connect_handle_local_options(|_, options| {
-        if options.contains("version") {
-            println!("{}", version_line());
-            return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
-        }
-        std::ops::ControlFlow::Continue(())
-    });
+    // The check commands are handled before GApplication sees the command
+    // line; they are listed here only so that --help shows them.
+    for (name, description, arg) in cli::OPTIONS {
+        let (kind, arg) = if arg.is_empty() {
+            (glib::OptionArg::None, None)
+        } else {
+            (glib::OptionArg::String, Some(*arg))
+        };
+        app.add_main_option(
+            name,
+            glib::Char::from(0),
+            glib::OptionFlags::NONE,
+            kind,
+            description,
+            arg,
+        );
+    }
 
     // libadwaita can only report its version once GTK is initialised, which
     // happens in the startup handler, so the check runs here.
