@@ -10,6 +10,8 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
+use crate::platform::capture::{self, Capturer, Frame};
+use crate::platform::notify;
 use crate::{cli, config};
 
 /// Application actions, reachable as `app.<name>` and through
@@ -33,6 +35,9 @@ const MIN_ADW: (u32, u32) = (1, 8);
 pub struct Shared {
     app: glib::WeakRef<adw::Application>,
     hold: RefCell<Option<gio::ApplicationHoldGuard>>,
+    capturer: Rc<dyn Capturer>,
+    /// The latest capture, kept for the notification's buttons.
+    last_frame: RefCell<Option<Rc<Frame>>>,
 }
 
 impl Shared {
@@ -65,6 +70,8 @@ fn startup(app: &adw::Application) {
         app: app.downgrade(),
         // One resident process (R1): stay running with no window open.
         hold: RefCell::new(Some(app.hold())),
+        capturer: capture::capturer(),
+        last_frame: RefCell::new(None),
     });
     install_actions(app, &shared);
 }
@@ -80,9 +87,7 @@ fn install_actions(app: &adw::Application, shared: &Rc<Shared>) {
         entry(action::CAPTURE_REGION, |_| {
             not_built_yet(action::CAPTURE_REGION, "Phase 3")
         }),
-        entry(action::CAPTURE_SCREEN, |_| {
-            not_built_yet(action::CAPTURE_SCREEN, "task 2.4")
-        }),
+        entry(action::CAPTURE_SCREEN, capture_screen),
         entry(action::CAPTURE_DELAY, |_| {
             not_built_yet(action::CAPTURE_DELAY, "task 3.9")
         }),
@@ -94,6 +99,31 @@ fn install_actions(app: &adw::Application, shared: &Rc<Shared>) {
         }),
         entry(action::QUIT, quit),
     ]);
+}
+
+/// Captures the whole desktop. Until the overlay exists (Phase 3) the frame
+/// goes straight to the default action.
+fn capture_screen(shared: &Rc<Shared>) {
+    let shared = Rc::clone(shared);
+    glib::spawn_future_local(async move {
+        match shared.capturer.capture().await {
+            Ok(frame) => {
+                eprintln!(
+                    "clipshot: captured {}x{} in {} ms",
+                    frame.texture.width(),
+                    frame.texture.height(),
+                    frame.elapsed.as_millis()
+                );
+                shared.last_frame.replace(Some(Rc::new(frame)));
+            }
+            Err(err) => {
+                eprintln!("clipshot: {}", err.detail());
+                if let Some(app) = shared.app() {
+                    notify::capture_failed(&app, &err);
+                }
+            }
+        }
+    });
 }
 
 fn quit(shared: &Rc<Shared>) {

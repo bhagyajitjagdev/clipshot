@@ -3,4 +3,7 @@
 //! (see docs/platform-limits.md).
 
 pub mod caps;
+pub mod capture;
 pub mod monitors;
+pub mod notify;
+pub mod portal;

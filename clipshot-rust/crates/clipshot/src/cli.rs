@@ -19,11 +19,19 @@ pub enum Command {
     PrintCaps,
     /// Print the monitors and the expected capture scale as JSON.
     PrintMonitors,
+    /// Run one real step of the app and report the result.
+    SelfTest(SelfTest),
     /// Render one surface, or `all` of them, to PNG.
     DumpUi {
         surface: String,
         out: PathBuf,
     },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SelfTest {
+    /// One real capture, written to a PNG (flashes the screen).
+    Capture { out: PathBuf },
 }
 
 /// Help text for the commands above, shown by `--help` next to the
@@ -90,7 +98,38 @@ pub fn run(command: Command) -> glib::ExitCode {
             );
             glib::ExitCode::SUCCESS
         }
+        Command::SelfTest(test) => self_test(test),
         Command::DumpUi { surface, out } => dump::run(&surface, &out),
+    }
+}
+
+fn self_test(test: SelfTest) -> glib::ExitCode {
+    match test {
+        SelfTest::Capture { out } => {
+            let capturer = platform::capture::capturer();
+            match glib::MainContext::default().block_on(capturer.capture()) {
+                Ok(frame) => match frame.texture.save_to_png(&out) {
+                    Ok(()) => {
+                        println!(
+                            "captured {}x{} in {} ms -> {}",
+                            frame.texture.width(),
+                            frame.texture.height(),
+                            frame.elapsed.as_millis(),
+                            out.display()
+                        );
+                        glib::ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        eprintln!("clipshot: cannot write {}: {err}", out.display());
+                        glib::ExitCode::FAILURE
+                    }
+                },
+                Err(err) => {
+                    eprintln!("clipshot: {} ({})", err.sentence(), err.detail());
+                    glib::ExitCode::FAILURE
+                }
+            }
+        }
     }
 }
 
@@ -125,6 +164,12 @@ pub fn parse(args: &[OsString]) -> Result<Option<Command>, String> {
             no_more(rest, first)?;
             Ok(Some(Command::PrintMonitors))
         }
+        "--self-test" => match rest {
+            [test, out] if test == "capture" => Ok(Some(Command::SelfTest(SelfTest::Capture {
+                out: PathBuf::from(out),
+            }))),
+            _ => Err("usage: clipshot --self-test capture OUT.png".to_owned()),
+        },
         "--dump-ui" => match rest {
             [surface, out] => Ok(Some(Command::DumpUi {
                 surface: surface
@@ -182,6 +227,18 @@ mod tests {
             parse(&args(&["--print-monitors"])),
             Ok(Some(Command::PrintMonitors))
         );
+    }
+
+    #[test]
+    fn self_test_capture() {
+        assert_eq!(
+            parse(&args(&["--self-test", "capture", "x.png"])),
+            Ok(Some(Command::SelfTest(SelfTest::Capture {
+                out: "x.png".into()
+            })))
+        );
+        assert!(parse(&args(&["--self-test", "capture"])).is_err());
+        assert!(parse(&args(&["--self-test", "nope", "x.png"])).is_err());
     }
 
     #[test]
