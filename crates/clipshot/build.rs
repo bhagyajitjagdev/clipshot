@@ -29,7 +29,11 @@ fn main() {
 /// Bundles the style sheet and every icon in data/icons into one GResource.
 /// The file list is generated from the folders, so no icon can be missed.
 fn resources() {
-    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    // Read at run time: a path compiled into the build script goes stale
+    // when the project folder moves.
+    let manifest =
+        env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| panic!("CARGO_MANIFEST_DIR is not set"));
+    let data = Path::new(&manifest).join("../../data");
     let icons = data.join("icons/scalable/actions");
     println!(
         "cargo::rerun-if-changed={}",
