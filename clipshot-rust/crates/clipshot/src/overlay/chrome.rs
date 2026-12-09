@@ -66,7 +66,7 @@ const SHEET: [(&str, &str); 19] = [
     ("Drag", "Draw a selection"),
     ("Drag inside, on a handle", "Move, resize"),
     ("Shift while drawing", "Square"),
-    ("Ctrl while drawing", "From the centre"),
+    ("Ctrl on release", "Keep the toolbar"),
     ("Space while drawing", "Move the selection"),
     ("Arrows, Shift+Arrows", "Nudge 1 px, 10 px"),
     ("Ctrl+Arrows", "Resize"),
