@@ -11,9 +11,9 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use crate::platform::capture::{self, Capturer, Frame};
-use crate::platform::{clipboard, notify};
-use crate::save;
-use crate::{cli, config};
+use crate::platform::notify;
+use crate::settings::Settings;
+use crate::{cli, config, flow};
 
 /// Application actions, reachable as `app.<name>` and through
 /// `gapplication action <id> <name>`.
@@ -46,6 +46,7 @@ pub struct Shared {
     app: glib::WeakRef<adw::Application>,
     hold: RefCell<Option<gio::ApplicationHoldGuard>>,
     capturer: Rc<dyn Capturer>,
+    settings: Settings,
     /// The latest capture, kept for the notification's buttons.
     last_frame: RefCell<Option<Rc<Frame>>>,
 }
@@ -53,6 +54,10 @@ pub struct Shared {
 impl Shared {
     pub fn app(&self) -> Option<adw::Application> {
         self.app.upgrade()
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
     }
 }
 
@@ -81,8 +86,10 @@ fn startup(app: &adw::Application) {
         // One resident process (R1): stay running with no window open.
         hold: RefCell::new(Some(app.hold())),
         capturer: capture::capturer(),
+        settings: Settings::new(),
         last_frame: RefCell::new(None),
     });
+    shared.settings.import_old_config_once();
     install_actions(app, &shared);
 }
 
@@ -198,7 +205,7 @@ fn capture_screen(shared: &Rc<Shared>) {
                 );
                 let frame = Rc::new(frame);
                 shared.last_frame.replace(Some(Rc::clone(&frame)));
-                copy_frame(&shared, &frame).await;
+                flow::run_default(&shared, frame, None, None).await;
             }
             Err(err) => {
                 eprintln!("clipshot: {}", err.detail());
@@ -217,53 +224,15 @@ fn save_last(shared: &Rc<Shared>) {
     };
     let shared = Rc::clone(shared);
     glib::spawn_future_local(async move {
-        let options = save::Options {
-            dir: save::default_folder(),
-            pattern: clipshot_core::naming::DEFAULT_PATTERN.to_owned(),
-            if_exists: clipshot_core::naming::IfExists::AddNumber,
-            counter: 0,
-        };
-        let result = save::save(frame.texture.clone(), None, options).await;
-        let Some(app) = shared.app() else {
-            return;
-        };
-        match result {
-            Ok(saved) => {
-                let thumb = notify::thumbnail(frame.texture.clone()).await;
-                notify::saved(&app, &saved.path, false, thumb.as_ref());
-            }
-            Err(err) => {
-                eprintln!("clipshot: save failed: {err}");
-                notify::failed(&app, "Screenshot Not Saved", &err.sentence());
-            }
-        }
+        flow::save(
+            &shared,
+            &frame,
+            None,
+            None,
+            clipshot_core::settings::AlsoCopy::Nothing,
+        )
+        .await;
     });
-}
-
-/// Copies a whole frame with no window open, so through `wl-copy`.
-async fn copy_frame(shared: &Rc<Shared>, frame: &Frame) {
-    let result = match save::encode(frame.texture.clone(), None).await {
-        Ok((png, _, _)) => clipboard::writer(None)
-            .set_png(png)
-            .await
-            .map_err(|e| (e.sentence().to_owned(), e.detail())),
-        Err(e) => Err((e.sentence(), e.to_string())),
-    };
-    match result {
-        Ok(()) => {
-            eprintln!("clipshot: copied the capture");
-            let thumb = notify::thumbnail(frame.texture.clone()).await;
-            if let Some(app) = shared.app() {
-                notify::copied(&app, thumb.as_ref());
-            }
-        }
-        Err((sentence, detail)) => {
-            eprintln!("clipshot: copy failed: {detail}");
-            if let Some(app) = shared.app() {
-                notify::failed(&app, "Screenshot Not Copied", &sentence);
-            }
-        }
-    }
 }
 
 fn quit(shared: &Rc<Shared>) {

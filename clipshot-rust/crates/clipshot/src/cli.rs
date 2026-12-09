@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use adw::prelude::*;
 use gtk::glib;
 
-use crate::{config, dump, platform, save};
+use crate::{config, dump, platform, save, settings};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
@@ -19,6 +19,8 @@ pub enum Command {
     PrintCaps,
     /// Print the monitors and the expected capture scale as JSON.
     PrintMonitors,
+    /// Print every setting and its value.
+    PrintSettings,
     /// Run one real step of the app and report the result.
     SelfTest(SelfTest),
     /// Render one surface, or `all` of them, to PNG.
@@ -36,6 +38,8 @@ pub enum SelfTest {
     Save { dir: PathBuf },
     /// Asks the running app (starting it if needed) for a sample notification.
     Notify { kind: String },
+    /// Imports an old config file into in-memory settings and prints them.
+    Import { file: PathBuf },
 }
 
 /// Help text for the commands above, shown by `--help` next to the
@@ -102,6 +106,10 @@ pub fn run(command: Command) -> glib::ExitCode {
             );
             glib::ExitCode::SUCCESS
         }
+        Command::PrintSettings => {
+            print!("{}", settings::Settings::new().dump());
+            glib::ExitCode::SUCCESS
+        }
         Command::SelfTest(test) => self_test(test),
         Command::DumpUi { surface, out } => dump::run(&surface, &out),
     }
@@ -109,6 +117,16 @@ pub fn run(command: Command) -> glib::ExitCode {
 
 fn self_test(test: SelfTest) -> glib::ExitCode {
     match test {
+        SelfTest::Import { file } => {
+            // In memory only: the real settings are never touched.
+            let Some(settings) = settings::Settings::in_memory() else {
+                eprintln!("clipshot: the settings schema is not installed");
+                return glib::ExitCode::FAILURE;
+            };
+            settings.import_old_config(&file);
+            println!("save-folder {}", settings.save_folder().display());
+            glib::ExitCode::SUCCESS
+        }
         SelfTest::Notify { kind } => {
             const KINDS: &[&str] = &["saved", "saved-copied", "copied", "countdown", "failed"];
             if !KINDS.contains(&kind.as_str()) {
@@ -270,10 +288,18 @@ pub fn parse(args: &[OsString]) -> Result<Option<Command>, String> {
                     .ok_or("the kind is not valid text")?
                     .to_owned(),
             }))),
+            [test, file] if test == "import" => Ok(Some(Command::SelfTest(SelfTest::Import {
+                file: PathBuf::from(file),
+            }))),
             _ => Err(
-                "usage: clipshot --self-test capture OUT.png | save DIR | notify KIND".to_owned(),
+                "usage: clipshot --self-test capture OUT.png | save DIR | notify KIND | import FILE"
+                    .to_owned(),
             ),
         },
+        "--print-settings" => {
+            no_more(rest, first)?;
+            Ok(Some(Command::PrintSettings))
+        }
         "--dump-ui" => match rest {
             [surface, out] => Ok(Some(Command::DumpUi {
                 surface: surface
@@ -342,6 +368,16 @@ mod tests {
             })))
         );
         assert!(parse(&args(&["--self-test", "capture"])).is_err());
+        assert_eq!(
+            parse(&args(&["--self-test", "import", "c.toml"])),
+            Ok(Some(Command::SelfTest(SelfTest::Import {
+                file: "c.toml".into()
+            })))
+        );
+        assert_eq!(
+            parse(&args(&["--print-settings"])),
+            Ok(Some(Command::PrintSettings))
+        );
         assert_eq!(
             parse(&args(&["--self-test", "save", "/tmp/d"])),
             Ok(Some(Command::SelfTest(SelfTest::Save {

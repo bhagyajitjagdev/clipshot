@@ -314,6 +314,74 @@ fn escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// Values of the choice keys, with the strings the schema uses.
+macro_rules! choice_enum {
+    ($(#[$doc:meta])* $name:ident, $list:ident, { $($(#[$vattr:meta])* $variant:ident => $text:literal),+ $(,)? }) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub enum $name { $($(#[$vattr])* $variant),+ }
+
+        impl $name {
+            pub fn as_str(self) -> &'static str {
+                match self { $(Self::$variant => $text),+ }
+            }
+
+            /// Unknown text gives the schema default.
+            pub fn parse(text: &str) -> Self {
+                match text {
+                    $($text => Self::$variant,)+
+                    _ => Self::default(),
+                }
+            }
+
+            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+
+            /// The schema's choice list, for the consistency test.
+            pub const CHOICES: &'static [&'static str] = $list;
+        }
+    };
+}
+
+choice_enum!(
+    /// What Enter does in the overlay (W-01).
+    DefaultAction, DEFAULT_ACTIONS, { #[default] Copy => "copy", Save => "save", SaveAndCopy => "save-and-copy", Edit => "edit" }
+);
+choice_enum!(
+    /// What to copy after saving (W-02).
+    AlsoCopy, ALSO_COPY, { #[default] Nothing => "nothing", Image => "image", Path => "path" }
+);
+choice_enum!(MagnifierMode, MAGNIFIER_MODES, { #[default] Always => "always", Shift => "shift", Never => "never" });
+choice_enum!(FormatChoice, IMAGE_FORMATS, { #[default] Png => "png", Jpeg => "jpeg", Webp => "webp" });
+choice_enum!(IfExistsChoice, IF_EXISTS, { #[default] AddNumber => "add-number", Overwrite => "overwrite", Ask => "ask" });
+
+impl From<IfExistsChoice> for crate::naming::IfExists {
+    fn from(c: IfExistsChoice) -> Self {
+        match c {
+            IfExistsChoice::AddNumber => Self::AddNumber,
+            IfExistsChoice::Overwrite => Self::Overwrite,
+            IfExistsChoice::Ask => Self::Ask,
+        }
+    }
+}
+
+/// One setting to change during the import.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImportValue {
+    Str(String),
+}
+
+/// The settings the old config changes: only the save folder, and only
+/// when it differs from the default (the shortcuts belong to GNOME now).
+pub fn import_plan(old: &OldConfig, default_folder: &Path) -> Vec<(&'static str, ImportValue)> {
+    match &old.save_directory {
+        Some(dir) if dir != default_folder => match dir.to_str() {
+            Some(text) => vec![("save-folder", ImportValue::Str(text.to_owned()))],
+            None => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
 /// What survives from the Python app's config file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OldConfig {
@@ -479,6 +547,77 @@ mod tests {
             read_old_config("save_directory = \"relative/path\"", home),
             OldConfig::default()
         );
+    }
+
+    #[test]
+    fn choice_enums_match_the_schema() {
+        fn check<T: Copy + PartialEq + std::fmt::Debug>(
+            all: &[T],
+            choices: &[&str],
+            as_str: fn(T) -> &'static str,
+            parse: fn(&str) -> T,
+        ) {
+            let texts: Vec<&str> = all.iter().map(|v| as_str(*v)).collect();
+            assert_eq!(texts, choices);
+            for v in all {
+                assert_eq!(parse(as_str(*v)), *v);
+            }
+        }
+        check(
+            DefaultAction::ALL,
+            DefaultAction::CHOICES,
+            DefaultAction::as_str,
+            DefaultAction::parse,
+        );
+        check(
+            AlsoCopy::ALL,
+            AlsoCopy::CHOICES,
+            AlsoCopy::as_str,
+            AlsoCopy::parse,
+        );
+        check(
+            MagnifierMode::ALL,
+            MagnifierMode::CHOICES,
+            MagnifierMode::as_str,
+            MagnifierMode::parse,
+        );
+        check(
+            FormatChoice::ALL,
+            FormatChoice::CHOICES,
+            FormatChoice::as_str,
+            FormatChoice::parse,
+        );
+        check(
+            IfExistsChoice::ALL,
+            IfExistsChoice::CHOICES,
+            IfExistsChoice::as_str,
+            IfExistsChoice::parse,
+        );
+        assert_eq!(DefaultAction::parse("nonsense"), DefaultAction::Copy);
+        // The enum defaults are the schema defaults.
+        assert_eq!(find("default-action").map(|k| k.default), Some("'copy'"));
+        assert_eq!(
+            find("also-copy-after-save").map(|k| k.default),
+            Some("'nothing'")
+        );
+    }
+
+    #[test]
+    fn import_changes_only_a_non_default_folder() {
+        let home = Path::new("/home/u");
+        let default = home.join("Pictures/Screenshots");
+        let same = read_old_config("save_directory = \"/home/u/Pictures/Screenshots\"", home);
+        assert!(import_plan(&same, &default).is_empty());
+        let other = read_old_config(
+            "save_directory = \"~/Shots\"\nshortcut_region = \"<Super>u\"",
+            home,
+        );
+        assert_eq!(
+            import_plan(&other, &default),
+            vec![("save-folder", ImportValue::Str("/home/u/Shots".into()))]
+        );
+        let broken = read_old_config("save_directory = \"/x\" \"", home);
+        assert!(import_plan(&broken, &default).is_empty());
     }
 
     #[test]

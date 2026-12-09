@@ -2,8 +2,10 @@ mod app;
 mod cli;
 mod config;
 mod dump;
+mod flow;
 mod platform;
 mod save;
+mod settings;
 
 use gtk::glib;
 
