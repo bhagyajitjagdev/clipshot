@@ -12,6 +12,7 @@ name = "clipshot"
 path = "src/main.rs"
 
 [dependencies]
+clipshot-core.workspace = true
 gtk.workspace = true
 adw.workspace = true
 gdk-wayland.workspace = true

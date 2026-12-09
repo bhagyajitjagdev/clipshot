@@ -17,6 +17,8 @@ pub enum Command {
     Version,
     /// Print the capability probe as JSON.
     PrintCaps,
+    /// Print the monitors and the expected capture scale as JSON.
+    PrintMonitors,
     /// Render one surface, or `all` of them, to PNG.
     DumpUi {
         surface: String,
@@ -77,6 +79,17 @@ pub fn run(command: Command) -> glib::ExitCode {
             println!("{}", caps.to_json());
             glib::ExitCode::SUCCESS
         }
+        Command::PrintMonitors => {
+            if let Err(err) = gtk::init() {
+                eprintln!("clipshot: cannot open a display: {err}");
+                return glib::ExitCode::FAILURE;
+            }
+            println!(
+                "{}",
+                platform::monitors::report_json(&platform::monitors::current())
+            );
+            glib::ExitCode::SUCCESS
+        }
         Command::DumpUi { surface, out } => dump::run(&surface, &out),
     }
 }
@@ -107,6 +120,10 @@ pub fn parse(args: &[OsString]) -> Result<Option<Command>, String> {
         "--print-caps" => {
             no_more(rest, first)?;
             Ok(Some(Command::PrintCaps))
+        }
+        "--print-monitors" => {
+            no_more(rest, first)?;
+            Ok(Some(Command::PrintMonitors))
         }
         "--dump-ui" => match rest {
             [surface, out] => Ok(Some(Command::DumpUi {
@@ -161,6 +178,10 @@ mod tests {
             Ok(Some(Command::PrintCaps))
         );
         assert!(parse(&args(&["--print-caps", "x"])).is_err());
+        assert_eq!(
+            parse(&args(&["--print-monitors"])),
+            Ok(Some(Command::PrintMonitors))
+        );
     }
 
     #[test]

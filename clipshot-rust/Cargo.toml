@@ -10,6 +10,7 @@ license = "MIT"
 repository = "https://github.com/bhagyajitjagdev/clipshot"
 
 [workspace.dependencies]
+clipshot-core = { path = "crates/clipshot-core" }
 # Minimum runtime versions are enforced here: never enable a newer feature.
 gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }

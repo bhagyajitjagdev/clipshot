@@ -51,6 +51,7 @@ dependencies = [
 name = "clipshot"
 version = "0.9.0"
 dependencies = [
+ "clipshot-core",
  "futures-util",
  "gdk4-wayland",
  "gtk4",

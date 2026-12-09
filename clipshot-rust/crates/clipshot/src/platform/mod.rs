@@ -3,3 +3,4 @@
 //! (see docs/platform-limits.md).
 
 pub mod caps;
+pub mod monitors;

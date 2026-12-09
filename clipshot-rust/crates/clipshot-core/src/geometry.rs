@@ -213,6 +213,32 @@ pub struct Monitor {
     pub scale: f64,
 }
 
+/// The union of all monitors' logical rectangles, or `None` with no monitors.
+pub fn layout_bounds(monitors: &[Monitor]) -> Option<Rect> {
+    let first = monitors.first()?;
+    Some(
+        monitors
+            .iter()
+            .skip(1)
+            .fold(first.logical, |acc, m| acc.union(&m.logical)),
+    )
+}
+
+/// The scale and size GNOME will render a full capture at: the layout at
+/// the highest monitor scale, rounded the way Mutter rounds it.
+pub fn expected_capture(monitors: &[Monitor]) -> Option<(f64, u32, u32)> {
+    let layout = layout_bounds(monitors)?;
+    let scale = monitors.iter().map(|m| m.scale).fold(f64::MIN, f64::max);
+    if !scale.is_finite() || scale <= 0.0 || layout.is_empty() {
+        return None;
+    }
+    Some((
+        scale,
+        (layout.w * scale).round() as u32,
+        (layout.h * scale).round() as u32,
+    ))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GeometryError {
     NoMonitors,
@@ -245,11 +271,7 @@ impl ImageMap {
     /// `monitors` in global logical coordinates; `image_w` x `image_h` is
     /// the size of the frame the portal returned.
     pub fn new(monitors: &[Monitor], image_w: u32, image_h: u32) -> Result<Self, GeometryError> {
-        let first = monitors.first().ok_or(GeometryError::NoMonitors)?;
-        let layout = monitors
-            .iter()
-            .skip(1)
-            .fold(first.logical, |acc, m| acc.union(&m.logical));
+        let layout = layout_bounds(monitors).ok_or(GeometryError::NoMonitors)?;
         if layout.is_empty() {
             return Err(GeometryError::EmptyLayout);
         }
@@ -474,6 +496,20 @@ mod tests {
         );
         assert_eq!(map.crop(Rect::new(2600.0, 0.0, 10.0, 10.0)), None);
         assert_eq!(map.pixel_at(Point::new(2560.0, 0.0)), None);
+    }
+
+    #[test]
+    fn expected_capture_size() {
+        let one = [monitor("DP-1", 0.0, 0.0, 2560.0, 1080.0, 1.0)];
+        assert_eq!(expected_capture(&one), Some((1.0, 2560, 1080)));
+        let mixed = [
+            monitor("eDP-1", 0.0, 0.0, 1920.0, 1080.0, 2.0),
+            monitor("DP-1", 1920.0, 0.0, 1920.0, 1080.0, 1.0),
+        ];
+        assert_eq!(expected_capture(&mixed), Some((2.0, 7680, 2160)));
+        let fractional = [monitor("eDP-1", 0.0, 0.0, 1707.0, 960.0, 1.5)];
+        assert_eq!(expected_capture(&fractional), Some((1.5, 2561, 1440)));
+        assert_eq!(expected_capture(&[]), None);
     }
 
     #[test]
