@@ -219,32 +219,6 @@ fn show_in_files(uri: String) {
     });
 }
 
-/// Captures the screen and opens the overlay to select a region.
-fn capture_region(shared: &Rc<Shared>) {
-    if shared.overlay.borrow().is_some() {
-        log::info!("the overlay is already open; ignoring the request");
-        return;
-    }
-    if shared.capturing.replace(true) {
-        log::info!("a capture is already running; ignoring the request");
-        return;
-    }
-    let shared = Rc::clone(shared);
-    glib::spawn_future_local(async move {
-        let result = shared.capturer.capture().await;
-        shared.capturing.set(false);
-        match result {
-            Ok(frame) => open_overlay(&shared, Rc::new(frame), false),
-            Err(err) => {
-                log::warn!("{}", err.detail());
-                if let Some(app) = shared.app() {
-                    notify::failed(&app, "Screenshot Failed", err.sentence());
-                }
-            }
-        }
-    });
-}
-
 fn open_overlay(shared: &Rc<Shared>, frame: Rc<Frame>, full_screen: bool) {
     let Some(app) = shared.app() else {
         return;
@@ -320,9 +294,22 @@ fn overlay_finished(shared: &Rc<Shared>, frame: Rc<Frame>, event: crate::overlay
     }
 }
 
-/// Captures the whole desktop. Until the overlay exists (Phase 3) the frame
-/// goes straight to the default action.
+/// Captures and opens the overlay with the whole monitor already selected
+/// and the toolbar inside its bottom edge; no timer, no menu (OV-17, C7).
 fn capture_screen(shared: &Rc<Shared>) {
+    start_capture(shared, true);
+}
+
+/// Captures and opens the overlay to select a region.
+fn capture_region(shared: &Rc<Shared>) {
+    start_capture(shared, false);
+}
+
+fn start_capture(shared: &Rc<Shared>, full_screen: bool) {
+    if shared.overlay.borrow().is_some() {
+        log::info!("the overlay is already open; ignoring the request");
+        return;
+    }
     if shared.capturing.replace(true) {
         log::info!("a capture is already running; ignoring the request");
         return;
@@ -339,9 +326,7 @@ fn capture_screen(shared: &Rc<Shared>) {
                     frame.texture.height(),
                     frame.elapsed.as_millis()
                 );
-                let frame = Rc::new(frame);
-                shared.last_frame.replace(Some(Rc::clone(&frame)));
-                flow::run_default(&shared, frame, None, None).await;
+                open_overlay(&shared, Rc::new(frame), full_screen);
             }
             Err(err) => {
                 log::info!("{}", err.detail());

@@ -14,69 +14,6 @@ use crate::save;
 use gtk::glib;
 use gtk::prelude::*;
 
-/// Runs the default action on a frame. `crop` is the selection in image
-/// pixels (`None` for the whole frame); `window` is the focused window that
-/// just handled the user's input, if any.
-pub async fn run_default(
-    shared: &Rc<Shared>,
-    frame: Rc<Frame>,
-    crop: Option<PixelRect>,
-    window: Option<gtk::Window>,
-) {
-    let settings = shared.settings();
-    settings.count_capture();
-    let action = match settings.default_action() {
-        DefaultAction::Edit => {
-            log::info!("the editor arrives in Phase 4; copying instead");
-            DefaultAction::Copy
-        }
-        a => a,
-    };
-    match action {
-        DefaultAction::Copy | DefaultAction::Edit => {
-            copy(shared, &frame, crop, window.as_ref()).await
-        }
-        DefaultAction::Save => {
-            save(shared, &frame, crop, window.as_ref(), settings.also_copy()).await
-        }
-        DefaultAction::SaveAndCopy => {
-            save(shared, &frame, crop, window.as_ref(), AlsoCopy::Image).await
-        }
-    }
-}
-
-/// Copies the frame as a PNG.
-pub async fn copy(
-    shared: &Rc<Shared>,
-    frame: &Frame,
-    crop: Option<PixelRect>,
-    window: Option<&gtk::Window>,
-) {
-    let result = match save::encode(frame.texture.clone(), crop).await {
-        Ok((png, _, _)) => clipboard::writer(window)
-            .set_png(png)
-            .await
-            .map_err(|e| (e.sentence().to_owned(), e.detail())),
-        Err(e) => Err((e.sentence(), e.to_string())),
-    };
-    let Some(app) = shared.app() else {
-        return;
-    };
-    match result {
-        Ok(()) => {
-            log::info!("copied the capture");
-            if shared.settings().show_notifications() {
-                let thumb = notify::thumbnail(frame.texture.clone()).await;
-                notify::copied(&app, thumb.as_ref());
-            }
-        }
-        Err((sentence, detail)) => {
-            log::warn!("copy failed: {detail}");
-            notify::failed(&app, "Screenshot Not Copied", &sentence);
-        }
-    }
-}
-
 /// Saves the frame with the settings' folder and name pattern, then copies
 /// what `also` says, reusing the encoded PNG.
 pub async fn save(

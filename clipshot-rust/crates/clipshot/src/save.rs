@@ -164,16 +164,6 @@ pub async fn save_to(texture: gdk::Texture, path: PathBuf) -> Result<Saved, Save
     .map_err(|_| SaveError::Encode("saving crashed".into()))?
 }
 
-/// Crops (if asked) and encodes a PNG, off the main loop.
-pub async fn encode(
-    texture: gdk::Texture,
-    crop: Option<PixelRect>,
-) -> Result<(glib::Bytes, u32, u32), SaveError> {
-    gio::spawn_blocking(move || encode_blocking(&texture, crop))
-        .await
-        .map_err(|_| SaveError::Encode("the encoder crashed".into()))?
-}
-
 /// Crops, encodes, names and writes a capture, off the main loop.
 pub async fn save(
     texture: gdk::Texture,
