@@ -49,6 +49,8 @@ pub struct Shared {
     settings: Settings,
     /// The latest capture, kept for the notification's buttons.
     last_frame: RefCell<Option<Rc<Frame>>>,
+    /// A capture is in progress; further requests are ignored until it ends.
+    capturing: std::cell::Cell<bool>,
     /// Activation token from the last shortcut press; the window opened in
     /// response presents with it to get focus (taken by the overlay).
     activation_token: RefCell<Option<String>>,
@@ -113,6 +115,7 @@ fn startup(app: &adw::Application) {
         settings: Settings::new(),
         last_frame: RefCell::new(None),
         activation_token: RefCell::new(None),
+        capturing: std::cell::Cell::new(false),
     });
     shared.settings.import_old_config_once();
     platform::shortcuts::start(&shared);
@@ -219,9 +222,15 @@ fn show_in_files(uri: String) {
 /// Captures the whole desktop. Until the overlay exists (Phase 3) the frame
 /// goes straight to the default action.
 fn capture_screen(shared: &Rc<Shared>) {
+    if shared.capturing.replace(true) {
+        log::info!("a capture is already running; ignoring the request");
+        return;
+    }
     let shared = Rc::clone(shared);
     glib::spawn_future_local(async move {
-        match shared.capturer.capture().await {
+        let result = shared.capturer.capture().await;
+        shared.capturing.set(false);
+        match result {
             Ok(frame) => {
                 log::info!(
                     "captured {}x{} in {} ms",
