@@ -20,9 +20,12 @@ mod imp {
         pub last_at_end: Cell<bool>,
         /// Caps the natural width, so a popover holding it wraps.
         pub max_natural: Cell<i32>,
-        /// A child that takes the room the others leave in its row and
+        /// A child that takes all the room the others leave in its row and
         /// wraps inside it, instead of pushing them onto new rows.
         pub flexible: glib::WeakRef<gtk::Widget>,
+        /// Children sit at the top of their row instead of its middle, so
+        /// short ones line up with the first line of a wrapped neighbour.
+        pub align_top: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -100,7 +103,11 @@ mod imp {
                     } else {
                         x
                     };
-                    let cy = y + (row.height - h) / 2;
+                    let cy = if self.align_top.get() {
+                        y
+                    } else {
+                        y + (row.height - h) / 2
+                    };
                     child.size_allocate(&gtk::Allocation::new(cx, cy, w, h), -1);
                     x += w + gap;
                 }
@@ -151,7 +158,7 @@ mod imp {
                 let (min_w, nat_w) = sizes[i];
                 let room = width - others;
                 let w = if Some(child) == flexible.as_ref() && room >= min_w {
-                    nat_w.min(room)
+                    room
                 } else {
                     nat_w.min(width).max(min_w)
                 };
@@ -197,6 +204,12 @@ impl WrapBox {
     /// Makes `child` take the room the other children leave in its row.
     pub fn set_flexible(&self, child: &impl IsA<gtk::Widget>) {
         self.imp().flexible.set(Some(child.upcast_ref()));
+        self.queue_resize();
+    }
+
+    /// Puts children at the top of their row.
+    pub fn set_align_top(&self, on: bool) {
+        self.imp().align_top.set(on);
         self.queue_resize();
     }
 

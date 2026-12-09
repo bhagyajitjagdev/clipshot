@@ -100,20 +100,29 @@ pub fn run(surface: &str, out: &Path) -> glib::ExitCode {
         }
     }
 
-    let jobs: Vec<(&str, PathBuf)> = if surface == "all" {
+    // Groups: `all`, `core` (everything but the editor) and `editor`, which
+    // `make ui-dump` renders on a wider headless monitor, as the editor
+    // opens wide enough for every tool's options.
+    let group = |s: &&&str| match surface {
+        "core" => !s.starts_with("editor-"),
+        "editor" => s.starts_with("editor-"),
+        _ => true,
+    };
+    let jobs: Vec<(&str, PathBuf)> = if matches!(surface, "all" | "core" | "editor") {
         if let Err(err) = std::fs::create_dir_all(out) {
             eprintln!("clipshot: cannot create {}: {err}", out.display());
             return glib::ExitCode::FAILURE;
         }
         SURFACES
             .iter()
+            .filter(group)
             .map(|s| (*s, out.join(format!("{s}.png"))))
             .collect()
     } else if SURFACES.contains(&surface) {
         vec![(surface, out.to_path_buf())]
     } else {
         eprintln!(
-            "clipshot: unknown surface {surface:?}; known: all, {}",
+            "clipshot: unknown surface {surface:?}; known: all, core, editor, {}",
             SURFACES.join(", ")
         );
         return glib::ExitCode::FAILURE;
@@ -875,7 +884,7 @@ fn editor_tool_name(tool: clipshot_core::annotation::Tool) -> &'static str {
     }
 }
 
-/// The editor with the mockup's scene, 1120x608 like the mockup.
+/// The editor with the mockup's scene, at its own first size.
 fn editor_fixture() -> Option<(
     crate::editor::Editor,
     Option<clipshot_core::annotation::ObjectId>,
@@ -898,8 +907,8 @@ fn editor_fixture() -> Option<(
         scale: 1.0,
         title: "Annotate".to_owned(),
     };
+    // The editor's own first size: wide enough for every tool's options.
     let editor = crate::editor::Editor::build(input, options, None, None, Vec::new());
-    editor.window().set_default_size(1120, 608);
     let rect = editor.with_session(crate::editor::fixture::marks);
     Some((editor, rect))
 }

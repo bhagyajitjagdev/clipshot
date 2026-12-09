@@ -210,8 +210,6 @@ fn build(
         window.set_application(Some(app));
     }
     window.add_css_class("editor");
-    let (w, h) = default_size(&input.texture, input.scale);
-    window.set_default_size(w, h);
     window.set_size_request(360, 360);
 
     Rc::new_cyclic(|weak: &Weak<Inner>| {
@@ -238,6 +236,8 @@ fn build(
             })
         };
         let bar = Bar::new(emit);
+        let (w, h) = default_size(&input.texture, input.scale, bar.needed_width() + 48);
+        window.set_default_size(w, h);
 
         // Header (ED-02).
         let header = adw::HeaderBar::new();
@@ -390,9 +390,10 @@ fn build(
     })
 }
 
-/// The window's first size: the capture at 100% plus the chrome, within
-/// most of the monitor and never tiny.
-fn default_size(texture: &gdk::Texture, scale: f64) -> (i32, i32) {
+/// The window's first size: the capture at 100% plus the chrome, at least
+/// `min_width` (room for every tool's options on one row), within most of
+/// the monitor.
+fn default_size(texture: &gdk::Texture, scale: f64, min_width: i32) -> (i32, i32) {
     let monitor = gdk::Display::default()
         .and_then(|d| d.monitors().item(0))
         .and_then(|m| m.downcast::<gdk::Monitor>().ok());
@@ -409,9 +410,11 @@ fn default_size(texture: &gdk::Texture, scale: f64) -> (i32, i32) {
     };
     let chrome_w = 56.0 + 2.0 * viewport::FIT_MARGIN;
     let chrome_h = 47.0 + 56.0 + 2.0 * viewport::FIT_MARGIN;
-    let w = (f64::from(texture.width()) / ds + chrome_w).clamp(760.0, max_w.max(760.0));
-    // The tool rail needs about 600 px with the header and bar.
-    let h = (f64::from(texture.height()) / ds + chrome_h).clamp(620.0, max_h.max(620.0));
+    let w = (f64::from(texture.width()) / ds + chrome_w)
+        .max(f64::from(min_width))
+        .clamp(760.0, max_w.max(760.0));
+    // The tool rail with the header and a two-row bar needs about 640 px.
+    let h = (f64::from(texture.height()) / ds + chrome_h).clamp(660.0, max_h.max(660.0));
     (w.round() as i32, h.round() as i32)
 }
 

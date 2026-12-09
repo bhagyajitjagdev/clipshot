@@ -287,3 +287,10 @@ button.swatch-custom.checked {
   padding-left: 18px;
   padding-right: 18px;
 }
+
+/* The tool's name in the bar while drawing (dim), versus the selected
+   object's name while editing it (.editor-caption). */
+.editor-tool-name {
+  font-weight: bold;
+  color: alpha(currentColor, 0.55);
+}

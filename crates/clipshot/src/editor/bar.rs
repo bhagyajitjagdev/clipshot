@@ -98,11 +98,20 @@ impl Bar {
         // staying at the right end (ED-28).
         let root = WrapBox::new(12, 6);
         root.set_last_at_end(true);
+        // Caption, order buttons and zoom line up with the first line of
+        // the options when they wrap.
+        root.set_align_top(true);
         root.add_css_class("editor-bar");
 
-        let caption = gtk::Label::new(None);
-        caption.add_css_class("editor-caption");
-        caption.set_visible(false);
+        // Always shown and always as wide as the longest name, so the
+        // options start at the same place for every tool (owner,
+        // 2026-12-09): the tool's name while drawing, the selected
+        // object's name while editing it.
+        let caption = gtk::Label::builder()
+            .width_chars(11)
+            .xalign(0.0)
+            .height_request(34)
+            .build();
         root.append(&caption);
 
         // No stack transition: during one the stack keeps the old page's
@@ -110,8 +119,10 @@ impl Bar {
         // The new page fades in instead (see `sync`).
         let stack = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::None)
-            .hhomogeneous(false)
-            .vhomogeneous(false)
+            // As wide and as tall as the busiest page, so switching tools
+            // never changes the bar's layout or height (owner, 2026-12-09).
+            .hhomogeneous(true)
+            .vhomogeneous(true)
             .build();
         root.append(&stack);
         root.set_flexible(&stack);
@@ -305,7 +316,8 @@ impl Bar {
         for name in ["bring-forward", "send-backward", "duplicate", "delete"] {
             order.append(&action_button(name));
         }
-        order.set_visible(false);
+        // Always present, greyed out with nothing selected, so the layout
+        // does not shift when something is selected.
         root.append(&order);
 
         let style_box = gtk::Box::new(gtk::Orientation::Vertical, 12);
@@ -413,13 +425,14 @@ impl Bar {
         match state.caption {
             Some(name) => {
                 self.caption.set_label(name);
-                self.caption.set_visible(true);
-                self.order.set_visible(true);
+                self.caption.remove_css_class("editor-tool-name");
+                self.caption.add_css_class("editor-caption");
                 self.root.add_css_class("selecting");
             }
             None => {
-                self.caption.set_visible(false);
-                self.order.set_visible(false);
+                self.caption.set_label(state.tool.label());
+                self.caption.remove_css_class("editor-caption");
+                self.caption.add_css_class("editor-tool-name");
                 self.root.remove_css_class("selecting");
             }
         }
@@ -485,6 +498,20 @@ impl Bar {
             label.set_label(&format!("{}%", state.zoom_percent));
         }
         self.syncing.set(false);
+    }
+
+    /// The width the busiest tool needs to show all its options on one
+    /// row, padding included; the window opens at least this wide.
+    pub fn needed_width(&self) -> i32 {
+        let nat = |w: &gtk::Widget| w.measure(gtk::Orientation::Horizontal, -1).1;
+        let widest = self
+            .pages
+            .iter()
+            .map(|p| nat(p.upcast_ref()))
+            .max()
+            .unwrap_or(0);
+        let zoom = self.root.last_child().map(|w| nat(&w)).unwrap_or(0);
+        nat(self.caption.upcast_ref()) + widest + nat(self.order.upcast_ref()) + zoom + 3 * 12 + 24
     }
 
     /// The page shown, for the dump checks.

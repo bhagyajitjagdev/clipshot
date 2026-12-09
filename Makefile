@@ -52,7 +52,8 @@ schema:
 # Renders every surface with fixture data into target/ui-dump/, inside a
 # private headless compositor (nothing appears on the desktop).
 ui-dump: build
-	"$(ROOT)/tools/headless.sh" "$(DEVEL_BIN)" --dump-ui all "$(ROOT)/target/ui-dump"
+	"$(ROOT)/tools/headless.sh" "$(DEVEL_BIN)" --dump-ui core "$(ROOT)/target/ui-dump"
+	HEADLESS_MONITOR=1920x1080 "$(ROOT)/tools/headless.sh" "$(DEVEL_BIN)" --dump-ui editor "$(ROOT)/target/ui-dump"
 
 # Installs the development build's desktop file, D-Bus service, settings
 # schema and icon under ~/.local/share, pointing at target/debug/clipshot.
