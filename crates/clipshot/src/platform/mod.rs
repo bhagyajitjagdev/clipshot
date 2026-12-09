@@ -11,4 +11,5 @@ pub mod notify;
 pub mod png_provider;
 pub mod portal;
 pub mod shortcuts;
+pub mod tray;
 pub mod windows;

@@ -246,6 +246,14 @@ async fn portal_version(bus: &gio::DBusConnection, iface: &str) -> Option<u32> {
     .get::<u32>()
 }
 
+/// Whether a tray host is running now (for starting the tray icon).
+pub async fn tray_host_present() -> bool {
+    match gio::bus_get_future(gio::BusType::Session).await {
+        Ok(bus) => tray_host(&bus).await,
+        Err(_) => false,
+    }
+}
+
 async fn tray_host(bus: &gio::DBusConnection) -> bool {
     // PLATFORM-LIMIT(L08): a tray needs a StatusNotifierItem host, which stock GNOME lacks.
     // Replace nothing: the check itself is the route (watcher present and a host registered).

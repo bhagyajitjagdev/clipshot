@@ -73,6 +73,8 @@ pub struct Shared {
     history: RefCell<Option<crate::history::History>>,
     /// A window hidden for a capture, shown again when the capture ends.
     reshow: RefCell<Option<glib::WeakRef<gtk::Window>>>,
+    /// The tray icon, while shown (TR-01).
+    tray: RefCell<Option<ksni::Handle<platform::tray::Tray>>>,
 }
 
 impl Shared {
@@ -116,8 +118,18 @@ impl Shared {
         glib::idle_add_local_once(move || drop(gone));
     }
 
-    pub fn set_shortcut_keys(&self, keys: Vec<(String, Option<String>)>) {
+    pub fn set_shortcut_keys(self: &Rc<Self>, keys: Vec<(String, Option<String>)>) {
         self.shortcut_keys.replace(keys);
+        // The tray menu shows the keys.
+        platform::tray::sync(self);
+    }
+
+    pub fn tray_handle(&self) -> Option<ksni::Handle<platform::tray::Tray>> {
+        self.tray.borrow().clone()
+    }
+
+    pub fn set_tray_handle(&self, handle: Option<ksni::Handle<platform::tray::Tray>>) {
+        self.tray.replace(handle);
     }
 
     /// The keys of a global shortcut, as an accelerator.
@@ -232,10 +244,20 @@ fn startup(app: &adw::Application) {
         shortcut_keys: RefCell::new(Vec::new()),
         history: RefCell::new(None),
         reshow: RefCell::new(None),
+        tray: RefCell::new(None),
     });
     shared.settings.import_old_config_once();
     platform::shortcuts::start(&shared);
     install_actions(app, &shared);
+    platform::tray::sync(&shared);
+    if let Some(gs) = shared.settings.gio() {
+        let weak = Rc::downgrade(&shared);
+        gs.connect_changed(Some("show-tray-icon"), move |_, _| {
+            if let Some(shared) = weak.upgrade() {
+                platform::tray::sync(&shared);
+            }
+        });
+    }
 }
 
 fn install_actions(app: &adw::Application, shared: &Rc<Shared>) {
@@ -600,6 +622,10 @@ fn save_last(shared: &Rc<Shared>) {
 }
 
 fn quit(shared: &Rc<Shared>) {
+    if let Some(tray) = shared.tray.take() {
+        // The call starts the shutdown; its future only waits for it.
+        drop(tray.shutdown());
+    }
     if let Some(overlay) = shared.overlay.take() {
         overlay.close();
     }

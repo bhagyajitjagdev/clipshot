@@ -21,6 +21,7 @@ log.workspace = true
 serde_json.workspace = true
 futures-util.workspace = true
 ashpd.workspace = true
+ksni.workspace = true
 
 [build-dependencies]
 glib-build-tools = "0.22"

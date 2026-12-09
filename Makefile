@@ -13,6 +13,7 @@ DEVEL_DESKTOP := $(DATA_HOME)/applications/$(DEVEL_ID).desktop
 DEVEL_SERVICE := $(DATA_HOME)/dbus-1/services/$(DEVEL_ID).service
 DEVEL_SCHEMA  := $(DATA_HOME)/glib-2.0/schemas/$(DEVEL_ID).gschema.xml
 DEVEL_ICON    := $(DATA_HOME)/icons/hicolor/scalable/apps/$(DEVEL_ID).svg
+DEVEL_TRAY    := $(DATA_HOME)/icons/hicolor/symbolic/apps/$(DEVEL_ID)-symbolic.svg
 SCHEMA_DIR    := $(DATA_HOME)/glib-2.0/schemas
 
 # The session bus only notices new service files after a reload.
@@ -31,6 +32,7 @@ REL_SERVICE  := $(DATADIR)/dbus-1/services/$(RELEASE_ID).service
 REL_SCHEMA_DIR := $(DATADIR)/glib-2.0/schemas
 REL_SCHEMA   := $(REL_SCHEMA_DIR)/$(RELEASE_ID).gschema.xml
 REL_ICON     := $(DATADIR)/icons/hicolor/scalable/apps/$(RELEASE_ID).svg
+REL_TRAY     := $(DATADIR)/icons/hicolor/symbolic/apps/$(RELEASE_ID)-symbolic.svg
 AUTOSTART    := $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/autostart/$(RELEASE_ID).desktop
 
 # Fill a template: $(call fill,template,app-id,name,binary,schema-path)
@@ -63,6 +65,7 @@ dev-install: build
 	$(call fill,"$(ROOT)/data/clipshot.service.in",$(DEVEL_ID),$(DEVEL_NAME),$(DEVEL_BIN),) > "$(DEVEL_SERVICE)"
 	$(call fill,"$(ROOT)/data/clipshot.gschema.xml.in",$(DEVEL_ID),,,$(DEVEL_PATH)) > "$(DEVEL_SCHEMA)"
 	install -m 644 "$(ROOT)/data/icons/clipshot-devel.svg" "$(DEVEL_ICON)"
+	install -Dm644 "$(ROOT)/data/icons/clipshot-tray-symbolic.svg" "$(DEVEL_TRAY)"
 	desktop-file-validate "$(DEVEL_DESKTOP)"
 	glib-compile-schemas --strict "$(SCHEMA_DIR)"
 	@$(RELOAD_BUS)
@@ -70,7 +73,7 @@ dev-install: build
 # Removes exactly the files dev-install created. The compiled schema cache
 # is rebuilt, or removed when no other schema is left in the folder.
 dev-uninstall:
-	rm -f "$(DEVEL_DESKTOP)" "$(DEVEL_SERVICE)" "$(DEVEL_SCHEMA)" "$(DEVEL_ICON)"
+	rm -f "$(DEVEL_DESKTOP)" "$(DEVEL_SERVICE)" "$(DEVEL_SCHEMA)" "$(DEVEL_ICON)" "$(DEVEL_TRAY)"
 	@if [ -d "$(SCHEMA_DIR)" ]; then \
 	  if ls "$(SCHEMA_DIR)"/*.gschema.xml >/dev/null 2>&1; then \
 	    glib-compile-schemas "$(SCHEMA_DIR)"; \
@@ -92,6 +95,7 @@ install:
 	$(call fill,"$(ROOT)/data/clipshot.service.in",$(RELEASE_ID),Clipshot,$(REL_BIN),) > "$(REL_SERVICE)"
 	$(call fill,"$(ROOT)/data/clipshot.gschema.xml.in",$(RELEASE_ID),,,$(RELEASE_PATH)) > "$(REL_SCHEMA)"
 	install -m 644 "$(ROOT)/data/icons/clipshot.svg" "$(REL_ICON)"
+	install -Dm644 "$(ROOT)/data/icons/clipshot-tray-symbolic.svg" "$(REL_TRAY)"
 	desktop-file-validate "$(REL_DESKTOP)"
 	glib-compile-schemas --strict "$(REL_SCHEMA_DIR)"
 	@$(RELOAD_BUS)
@@ -99,7 +103,7 @@ install:
 # Removes everything install created, and the autostart file the Start
 # at Login switch writes.
 uninstall:
-	rm -f "$(REL_BIN)" "$(REL_DESKTOP)" "$(REL_SERVICE)" "$(REL_SCHEMA)" "$(REL_ICON)" "$(AUTOSTART)"
+	rm -f "$(REL_BIN)" "$(REL_DESKTOP)" "$(REL_SERVICE)" "$(REL_SCHEMA)" "$(REL_ICON)" "$(REL_TRAY)" "$(AUTOSTART)"
 	@if [ -d "$(REL_SCHEMA_DIR)" ]; then \
 	  if ls "$(REL_SCHEMA_DIR)"/*.gschema.xml >/dev/null 2>&1; then \
 	    glib-compile-schemas "$(REL_SCHEMA_DIR)"; \
