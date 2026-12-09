@@ -7,6 +7,11 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use adw::prelude::*;
+use gtk::glib;
+
+use crate::{config, dump};
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Version,
@@ -27,6 +32,49 @@ pub const OPTIONS: &[(&str, &str, &str)] = &[
         "SURFACE OUT.png",
     ),
 ];
+
+/// Lists the check commands in `--help`. They are handled before
+/// `GApplication` sees the command line, so these entries only document them.
+pub fn add_help_entries(app: &adw::Application) {
+    for (name, description, arg) in OPTIONS {
+        let (kind, arg) = if arg.is_empty() {
+            (glib::OptionArg::None, None)
+        } else {
+            (glib::OptionArg::String, Some(*arg))
+        };
+        app.add_main_option(
+            name,
+            glib::Char::from(0),
+            glib::OptionFlags::NONE,
+            kind,
+            description,
+            arg,
+        );
+    }
+}
+
+/// Runs a check command in this process and returns its exit code.
+pub fn run(command: Command) -> glib::ExitCode {
+    match command {
+        Command::Version => {
+            println!("{}", version_line());
+            glib::ExitCode::SUCCESS
+        }
+        Command::DumpUi { surface, out } => dump::run(&surface, &out),
+    }
+}
+
+fn version_line() -> String {
+    if config::is_devel() {
+        format!(
+            "clipshot {} (development build, {})",
+            config::VERSION,
+            config::APP_ID
+        )
+    } else {
+        format!("clipshot {}", config::VERSION)
+    }
+}
 
 /// Returns `Ok(None)` when the arguments are not a check command.
 pub fn parse(args: &[OsString]) -> Result<Option<Command>, String> {
