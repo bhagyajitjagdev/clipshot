@@ -196,6 +196,12 @@ struct Inner {
     finishing: Cell<bool>,
 }
 
+impl Drop for Inner {
+    fn drop(&mut self) {
+        log::debug!("overlay freed");
+    }
+}
+
 /// An open overlay. Dropping it does not close it; call [`Overlay::close`]
 /// or let the user finish.
 #[derive(Clone)]
@@ -466,6 +472,9 @@ fn build_view(
         &state,
         options.capture_on_release,
     );
+    window.add_weak_ref_notify_local(|| log::debug!("window finalized"));
+    root.add_weak_ref_notify_local(|| log::debug!("root finalized"));
+    canvas.add_weak_ref_notify_local(|| log::debug!("canvas finalized"));
     // Widgets measure correctly only once styled, so place the chrome again
     // when the window is shown.
     {
@@ -500,10 +509,10 @@ fn install_input(
     let weak: Weak<Inner> = Rc::downgrade(inner);
     let handle = {
         let weak = weak.clone();
-        let canvas = canvas.clone();
+        let canvas = canvas.downgrade();
         let state = Rc::clone(state);
         move |outcome: Outcome| {
-            let Some(inner) = weak.upgrade() else {
+            let (Some(inner), Some(canvas)) = (weak.upgrade(), canvas.upgrade()) else {
                 return;
             };
             // While an action flashes, the overlay is about to close.
@@ -620,15 +629,18 @@ fn install_input(
     let motion = gtk::EventControllerMotion::new();
     {
         let state = Rc::clone(state);
-        let canvas = canvas.clone();
+        // Weak: a handler on the root must not keep the root's own
+        // children alive, or every closed overlay leaks its frame.
+        let canvas = canvas.downgrade();
         let redraw = Rc::clone(&redraw);
         let weak = weak.clone();
-        let root = root.clone();
         motion.connect_motion(move |c, x, y| {
             let p = Point::new(x, y);
+            let root = c.widget().and_downcast::<gtk::Overlay>();
             let over = weak
                 .upgrade()
-                .and_then(|inner| {
+                .zip(root)
+                .and_then(|(inner, root)| {
                     inner
                         .views
                         .try_borrow()
@@ -647,7 +659,9 @@ fn install_input(
                 .contains(gdk::ModifierType::SHIFT_MASK);
             let zone = st.selection.zone_at(p);
             drop(st);
-            canvas.set_cursor_from_name(Some(zone.cursor_name()));
+            if let Some(canvas) = canvas.upgrade() {
+                canvas.set_cursor_from_name(Some(zone.cursor_name()));
+            }
             redraw();
         });
     }
@@ -902,10 +916,14 @@ fn run(inner: &Rc<Inner>, index: usize, action: Action) {
     state.borrow_mut().flash = 1.0;
     let target = {
         let state = Rc::clone(&state);
-        let canvas = canvas.clone();
+        let canvas = canvas.downgrade();
         adw::CallbackAnimationTarget::new(move |v| {
-            state.borrow_mut().flash = v;
-            canvas.queue_draw();
+            if let Ok(mut st) = state.try_borrow_mut() {
+                st.flash = v;
+            }
+            if let Some(canvas) = canvas.upgrade() {
+                canvas.queue_draw();
+            }
         })
     };
     let animation = adw::TimedAnimation::new(&canvas, 1.0, 0.0, duration, target);
@@ -950,10 +968,14 @@ fn animate_shade(canvas: &Canvas, state: &Rc<RefCell<ViewState>>) {
     }
     let target = {
         let state = Rc::clone(state);
-        let canvas = canvas.clone();
+        let canvas = canvas.downgrade();
         adw::CallbackAnimationTarget::new(move |value| {
-            state.borrow_mut().shade = value;
-            canvas.queue_draw();
+            if let Ok(mut st) = state.try_borrow_mut() {
+                st.shade = value;
+            }
+            if let Some(canvas) = canvas.upgrade() {
+                canvas.queue_draw();
+            }
         })
     };
     let animation = adw::TimedAnimation::new(canvas, from, to, duration, target);

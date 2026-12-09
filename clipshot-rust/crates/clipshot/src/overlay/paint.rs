@@ -19,6 +19,12 @@ pub struct Scene {
     pub map: ImageMap,
 }
 
+impl Drop for Scene {
+    fn drop(&mut self) {
+        log::debug!("scene freed");
+    }
+}
+
 const WHITE: gdk::RGBA = gdk::RGBA::new(1.0, 1.0, 1.0, 1.0);
 const BLACK: gdk::RGBA = gdk::RGBA::new(0.0, 0.0, 0.0, 1.0);
 /// Dark line outside the white border (OV-04).
