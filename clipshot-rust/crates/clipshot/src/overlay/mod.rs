@@ -479,9 +479,27 @@ fn build_view(
     // when the window is shown.
     {
         let weak = Rc::downgrade(inner);
-        window.connect_map(move |_| {
+        window.connect_map(move |w| {
             if let Some(inner) = weak.upgrade() {
                 refresh(&inner, index);
+                if let Some(view) = inner.views.try_borrow().ok().and_then(|v| {
+                    v.get(index).map(|v| (v.scene.monitor.clone(), inner.map.scale()))
+                }) {
+                    let (m, image_scale) = view;
+                                        let surface_scale = w.surface().map(|s| s.scale()).unwrap_or(0.0);
+                    if let Some(surface) = w.surface() {
+                        surface.connect_notify_local(Some("scale"), |s, _| {
+                            log::info!("overlay now drawn at scale {}", s.scale());
+                        });
+                    }
+                    log::info!(
+                        "overlay on {} ({}x{} at scale {}): drawn at scale {surface_scale}, frame at {image_scale:.3}",
+                        m.connector,
+                        m.logical.w,
+                        m.logical.h,
+                        m.scale
+                    );
+                }
             }
         });
     }
@@ -549,7 +567,13 @@ fn install_input(
     {
         let state = Rc::clone(state);
         let handle = Rc::clone(&handle);
+        let weak_drag = weak.clone();
         drag.connect_drag_begin(move |g, x, y| {
+            // Presses on the toolbar or menu belong to their buttons.
+            if over_chrome(&weak_drag, index, g, Point::new(x, y)) {
+                g.set_state(gtk::EventSequenceState::Denied);
+                return;
+            }
             let mods = modifiers(g.current_event_state());
             let mut st = state.borrow_mut();
             // A press anywhere outside the menu closes it.
@@ -613,7 +637,12 @@ fn install_input(
     {
         let state = Rc::clone(state);
         let handle = Rc::clone(&handle);
-        click.connect_pressed(move |_, _, x, y| {
+        let weak_click = weak.clone();
+        click.connect_pressed(move |g, _, x, y| {
+            if over_chrome(&weak_click, index, g, Point::new(x, y)) {
+                g.set_state(gtk::EventSequenceState::Denied);
+                return;
+            }
             let out = state.borrow_mut().selection.press(
                 Point::new(x, y),
                 Button::Secondary,
@@ -761,6 +790,28 @@ fn install_input(
         });
     }
     window.add_controller(keys);
+}
+
+/// Whether `p` is over the view's toolbar, menu or other interactive chrome.
+fn over_chrome(
+    weak: &Weak<Inner>,
+    index: usize,
+    gesture: &impl IsA<gtk::EventController>,
+    p: Point,
+) -> bool {
+    let Some(root) = gesture.widget().and_downcast::<gtk::Overlay>() else {
+        return false;
+    };
+    weak.upgrade()
+        .and_then(|inner| {
+            inner
+                .views
+                .try_borrow()
+                .ok()?
+                .get(index)
+                .map(|v| v.chrome.contains(&root, p))
+        })
+        .unwrap_or(false)
 }
 
 /// Handles a click in the toolbar or the More menu.

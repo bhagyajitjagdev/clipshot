@@ -7,5 +7,6 @@ pub mod capture;
 pub mod clipboard;
 pub mod monitors;
 pub mod notify;
+pub mod png_provider;
 pub mod portal;
 pub mod shortcuts;

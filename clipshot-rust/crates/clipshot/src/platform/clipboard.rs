@@ -72,11 +72,14 @@ impl ClipboardWriter for GdkWriter {
         &self,
         texture: gdk::Texture,
     ) -> LocalBoxFuture<'static, Result<(), ClipboardError>> {
-        // GDK offers the texture as image formats only (PNG first) and
-        // encodes when GNOME's clipboard keeper asks, so the copy is set at
-        // once, inside the input handler (0.8).
-        self.clipboard.set_texture(&texture);
-        futures_util::future::ready(Ok(())).boxed_local()
+        // PNG only, encoded when read, so the copy is set at once inside the
+        // input handler and every paste is pixel-exact (0.8).
+        let provider = super::png_provider::PngProvider::new(texture);
+        let result = self
+            .clipboard
+            .set_content(Some(&provider))
+            .map_err(|e| ClipboardError::Failed(e.to_string()));
+        futures_util::future::ready(result).boxed_local()
     }
 
     fn set_png(&self, png: glib::Bytes) -> LocalBoxFuture<'static, Result<(), ClipboardError>> {
