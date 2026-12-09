@@ -48,6 +48,7 @@ const SURFACES: &[&str] = &[
     "overlay-more",
     "overlay-sheet",
     "overlay-ghost",
+    "overlay-contrast",
 ];
 
 /// The mockup's "Near the bottom edge" preset, and the whole screen.
@@ -133,6 +134,18 @@ fn build(surface: &str) -> Option<Built> {
         "overlay-sheet" => overlay_surface(|st| st.sheet_open = true, None),
         "overlay-ghost" => {
             overlay_surface(|st| st.selection.set_ghost(Some(PRESET_SELECTED)), None)
+        }
+        "overlay-contrast" => {
+            if let Some(settings) = gtk::Settings::default() {
+                settings.set_gtk_interface_contrast(gtk::InterfaceContrast::More);
+            }
+            overlay_surface(
+                |st| {
+                    st.high_contrast = true;
+                    select(st, PRESET_SELECTED);
+                },
+                None,
+            )
         }
         "overlay-selected" => overlay_surface(
             |st| select(st, PRESET_SELECTED),

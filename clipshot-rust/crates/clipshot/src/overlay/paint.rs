@@ -91,11 +91,12 @@ pub fn paint(s: &gtk::Snapshot, scene: &Scene, state: &ViewState, w: f32, h: f32
         }
     }
     if let Some(r) = selection {
+        let hc = state.high_contrast;
         if state.flash > 0.0 {
             let white = gdk::RGBA::new(1.0, 1.0, 1.0, 0.2 * state.flash as f32);
             s.append_color(&white, &rect(r));
         }
-        paint_selection(s, r);
+        paint_selection(s, r, hc);
     }
     // The previous selection, as a two-tone dashed outline (OV-27).
     if let Some(g) = state
@@ -117,11 +118,18 @@ pub fn paint(s: &gtk::Snapshot, scene: &Scene, state: &ViewState, w: f32, h: f32
 /// Border: 2 px white inside the selection and a 1 px dark line outside it,
 /// so one of the two shows on any content (OV-04). Then the handles and
 /// grips (OV-05, OV-06).
-fn paint_selection(s: &gtk::Snapshot, r: Rect) {
-    let outer = gsk::RoundedRect::from_rect(rect(r.inflate(1.0)), 0.0);
-    s.append_border(&outer, &[1.0; 4], &[OUTLINE; 4]);
+fn paint_selection(s: &gtk::Snapshot, r: Rect, high_contrast: bool) {
+    // High contrast: a 3 px border and 2 px dark rings (F-04).
+    let (border, ring) = if high_contrast {
+        (3.0, 2.0)
+    } else {
+        (2.0, 1.0)
+    };
+    let outer = gsk::RoundedRect::from_rect(rect(r.inflate(f64::from(ring))), 0.0);
+    let outline = if high_contrast { BLACK } else { OUTLINE };
+    s.append_border(&outer, &[ring; 4], &[outline; 4]);
     let inner = gsk::RoundedRect::from_rect(rect(r), 0.0);
-    s.append_border(&inner, &[2.0; 4], &[WHITE; 4]);
+    s.append_border(&inner, &[border; 4], &[WHITE; 4]);
 
     // Handle centres sit on the white border's midline, or outside the
     // corners for a small selection.
@@ -143,7 +151,7 @@ fn paint_selection(s: &gtk::Snapshot, r: Rect) {
             HANDLE,
             HANDLE,
         );
-        knob(s, disc, HANDLE / 2.0, true);
+        knob(s, disc, HANDLE / 2.0, true, ring);
     }
     let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
     if r.w >= GRIP_MIN_EDGE {
@@ -153,6 +161,7 @@ fn paint_selection(s: &gtk::Snapshot, r: Rect) {
                 graphene::Rect::new(cx as f32 - 8.0, y as f32 - 3.0, 16.0, 6.0),
                 3.0,
                 false,
+                ring,
             );
         }
     }
@@ -163,6 +172,7 @@ fn paint_selection(s: &gtk::Snapshot, r: Rect) {
                 graphene::Rect::new(x as f32 - 3.0, cy as f32 - 8.0, 6.0, 16.0),
                 3.0,
                 false,
+                ring,
             );
         }
     }
@@ -170,21 +180,22 @@ fn paint_selection(s: &gtk::Snapshot, r: Rect) {
 
 /// A white handle or grip with a thin dark ring, and a soft shadow for
 /// handles.
-fn knob(s: &gtk::Snapshot, bounds: graphene::Rect, radius: f32, shadow: bool) {
+fn knob(s: &gtk::Snapshot, bounds: graphene::Rect, radius: f32, shadow: bool, ring_width: f32) {
     let shape = gsk::RoundedRect::from_rect(bounds, radius);
     if shadow {
         s.append_outset_shadow(&shape, &HANDLE_SHADOW, 0.0, 1.0, 0.0, 4.0);
     }
     let ring = gsk::RoundedRect::from_rect(
         graphene::Rect::new(
-            bounds.x() - 1.0,
-            bounds.y() - 1.0,
-            bounds.width() + 2.0,
-            bounds.height() + 2.0,
+            bounds.x() - ring_width,
+            bounds.y() - ring_width,
+            bounds.width() + 2.0 * ring_width,
+            bounds.height() + 2.0 * ring_width,
         ),
-        radius + 1.0,
+        radius + ring_width,
     );
-    s.append_border(&ring, &[1.0; 4], &[RING; 4]);
+    let colour = if ring_width > 1.0 { BLACK } else { RING };
+    s.append_border(&ring, &[ring_width; 4], &[colour; 4]);
     s.push_rounded_clip(&shape);
     s.append_color(&WHITE, &bounds);
     s.pop();

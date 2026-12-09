@@ -22,6 +22,10 @@ mod imp {
         const NAME: &'static str = "ClipshotCanvas";
         type Type = super::Canvas;
         type ParentType = gtk::Widget;
+
+        fn class_init(klass: &mut Self::Class) {
+            klass.set_accessible_role(gtk::AccessibleRole::Img);
+        }
     }
 
     impl ObjectImpl for Canvas {}

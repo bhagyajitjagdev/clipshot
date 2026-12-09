@@ -109,6 +109,9 @@ impl Default for Options {
 struct View {
     window: gtk::Window,
     canvas: Canvas,
+    /// Pending screen-reader announcement, so a drag or key repeat is
+    /// announced once at its end (OV-23).
+    announce: RefCell<Option<glib::SourceId>>,
     /// The toolbar was visible at the last update, for the reveal.
     toolbar_shown: Cell<bool>,
     chrome: Chrome,
@@ -137,6 +140,8 @@ pub struct ViewState {
     pub hints: bool,
     /// The cheat sheet card is open (OV-21).
     pub sheet_open: bool,
+    /// The system asks for high contrast: thicker border and rings (F-04).
+    pub high_contrast: bool,
 }
 
 impl ViewState {
@@ -401,6 +406,7 @@ fn build_view(
         flash: 0.0,
         hints: options.hints,
         sheet_open: false,
+        high_contrast: adw::StyleManager::default().is_high_contrast(),
     };
     view_state.settle();
     let state = Rc::new(RefCell::new(view_state));
@@ -428,6 +434,7 @@ fn build_view(
     };
     let canvas = Canvas::new(painter);
     canvas.set_cursor_from_name(Some("crosshair"));
+    canvas.update_property(&[gtk::accessible::Property::Label("Screenshot selection")]);
 
     let on_action: Rc<dyn Fn(ChromeAction)> = {
         let weak = Rc::downgrade(inner);
@@ -473,6 +480,7 @@ fn build_view(
     View {
         window,
         canvas,
+        announce: RefCell::new(None),
         toolbar_shown: Cell::new(false),
         chrome,
         scene,
@@ -508,6 +516,7 @@ fn install_input(
                     animate_shade(&canvas, &state);
                     refresh(&inner, index);
                     reveal_toolbar(&inner, index);
+                    schedule_announcement(&inner, index);
                 }
                 Outcome::Cancelled => finish(&inner, Event::Cancelled),
                 Outcome::Run(action) => run(&inner, index, action.into()),
@@ -771,6 +780,50 @@ fn chrome_action(
             refresh(inner, index);
         }
     }
+}
+
+/// Announces the selection's size and place 400 ms after the last change,
+/// so screen readers hear it once per drag or key repeat (OV-23).
+fn schedule_announcement(inner: &Rc<Inner>, index: usize) {
+    let Ok(views) = inner.views.try_borrow() else {
+        return;
+    };
+    let Some(view) = views.get(index) else {
+        return;
+    };
+    if let Some(old) = view.announce.take() {
+        old.remove();
+    }
+    let weak = Rc::downgrade(inner);
+    let id = glib::timeout_add_local_once(Duration::from_millis(400), move || {
+        let Some(inner) = weak.upgrade() else {
+            return;
+        };
+        let Ok(views) = inner.views.try_borrow() else {
+            return;
+        };
+        let Some(view) = views.get(index) else {
+            return;
+        };
+        view.announce.take();
+        let Ok(state) = view.state.try_borrow() else {
+            return;
+        };
+        let message = match (state.selection.state(), state.selection.rect()) {
+            (selection::State::Selected, Some(r)) => {
+                let m = &view.scene.monitor.logical;
+                match inner.map.crop(r.translate(m.x, m.y)) {
+                    Some(c) => format!("Selection {} by {} at {}, {}", c.w, c.h, c.x, c.y),
+                    None => return,
+                }
+            }
+            (selection::State::Ready, _) => "No selection".to_owned(),
+            _ => return,
+        };
+        view.canvas
+            .announce(&message, gtk::AccessibleAnnouncementPriority::Medium);
+    });
+    view.announce.replace(Some(id));
 }
 
 /// Fades the toolbar in when a selection is made: opacity and a 6 px rise
