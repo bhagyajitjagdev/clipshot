@@ -234,6 +234,7 @@ fn general(settings: &Settings, gs: Option<&gio::Settings>) -> adw::PreferencesP
     saving.add(&format);
     saving.add(&combo(gs, "if-exists", "If the File Exists", IF_EXISTS));
     page.add(&saving);
+    page.add(&presets_group(settings));
 
     let background = group("Background", "");
     let login = adw::SwitchRow::builder()
@@ -254,6 +255,235 @@ fn general(settings: &Settings, gs: Option<&gio::Settings>) -> adw::PreferencesP
     background.add(&switch(gs, "show-tray-icon", "Show Tray Icon", ""));
     page.add(&background);
     page
+}
+
+/// The user's presets for the overlay's More menu (W-05): a row each,
+/// click to edit, trash to delete, and a row to add one.
+fn presets_group(settings: &Settings) -> adw::PreferencesGroup {
+    let group = group(
+        "Presets",
+        "Extra choices in the capture overlay's More menu, each with an action and, \
+         for saving, a folder of its own.",
+    );
+    let rows: Rc<std::cell::RefCell<Vec<gtk::Widget>>> = Rc::default();
+    let fill = {
+        let group = group.downgrade();
+        let settings = settings.clone();
+        let rows = Rc::clone(&rows);
+        Rc::new(move || {
+            let Some(group) = group.upgrade() else {
+                return;
+            };
+            for row in rows.borrow_mut().drain(..) {
+                group.remove(&row);
+            }
+            let presets = settings.presets();
+            for (i, preset) in presets.iter().enumerate() {
+                let mut subtitle = preset.action.label().to_owned();
+                if preset.action.saves() && !preset.folder.trim().is_empty() {
+                    subtitle.push_str(" to ");
+                    subtitle.push_str(&preset.folder);
+                }
+                let row = adw::ActionRow::builder()
+                    .title(&preset.name)
+                    .subtitle(&subtitle)
+                    .activatable(true)
+                    .build();
+                let delete = gtk::Button::builder()
+                    .icon_name("clipshot-trash-symbolic")
+                    .tooltip_text("Delete Preset")
+                    .valign(gtk::Align::Center)
+                    .css_classes(["flat"])
+                    .build();
+                {
+                    let settings = settings.clone();
+                    delete.connect_clicked(move |_| {
+                        let mut list = settings.presets();
+                        if i < list.len() {
+                            list.remove(i);
+                            settings.set_presets(&list);
+                        }
+                    });
+                }
+                row.add_suffix(&delete);
+                {
+                    let settings = settings.clone();
+                    row.connect_activated(move |row| edit_preset(row, &settings, Some(i)));
+                }
+                group.add(&row);
+                rows.borrow_mut().push(row.upcast());
+            }
+            let add = adw::ButtonRow::builder()
+                .title("Add Preset…")
+                .start_icon_name("clipshot-plus-symbolic")
+                .build();
+            {
+                let settings = settings.clone();
+                add.connect_activated(move |row| edit_preset(row, &settings, None));
+            }
+            group.add(&add);
+            rows.borrow_mut().push(add.upcast());
+        })
+    };
+    fill();
+    if let Some(gs) = settings.gio() {
+        let fill = Rc::clone(&fill);
+        gs.connect_changed(Some("presets"), move |_, _| fill());
+    }
+    group
+}
+
+/// The dialog that adds a preset, or edits preset `index`.
+fn edit_preset(anchor: &impl IsA<gtk::Widget>, settings: &Settings, index: Option<usize>) {
+    use clipshot_core::settings::{Preset, PresetAction};
+    let current = index.and_then(|i| settings.presets().into_iter().nth(i));
+    let dialog = adw::AlertDialog::new(
+        Some(if current.is_some() {
+            "Edit Preset"
+        } else {
+            "New Preset"
+        }),
+        None,
+    );
+    let list = gtk::ListBox::new();
+    list.add_css_class("boxed-list");
+    list.set_selection_mode(gtk::SelectionMode::None);
+    let name = adw::EntryRow::builder()
+        .title("Name")
+        .text(current.as_ref().map_or("", |p| p.name.as_str()))
+        .build();
+    list.append(&name);
+    let labels: Vec<&str> = PresetAction::ALL.iter().map(|a| a.label()).collect();
+    let action = adw::ComboRow::builder()
+        .title("Action")
+        .model(&gtk::StringList::new(&labels))
+        .build();
+    let start = current.as_ref().map_or(PresetAction::Save, |p| p.action);
+    action.set_selected(
+        PresetAction::ALL
+            .iter()
+            .position(|a| *a == start)
+            .unwrap_or(0) as u32,
+    );
+    list.append(&action);
+    let folder_text = Rc::new(std::cell::RefCell::new(
+        current
+            .as_ref()
+            .map(|p| p.folder.clone())
+            .unwrap_or_default(),
+    ));
+    let folder = adw::ActionRow::builder().title("Folder").build();
+    let show_folder = {
+        let folder = folder.downgrade();
+        let folder_text = Rc::clone(&folder_text);
+        move || {
+            if let Some(row) = folder.upgrade() {
+                let text = folder_text.borrow();
+                row.set_subtitle(if text.trim().is_empty() {
+                    "The usual save folder"
+                } else {
+                    text.as_str()
+                });
+            }
+        }
+    };
+    show_folder();
+    let choose = gtk::Button::builder()
+        .icon_name("clipshot-folder-symbolic")
+        .tooltip_text("Choose Folder")
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .build();
+    {
+        let folder_text = Rc::clone(&folder_text);
+        let show_folder = show_folder.clone();
+        choose.connect_clicked(move |b| {
+            let picker = gtk::FileDialog::builder()
+                .title("Choose the Folder")
+                .modal(true)
+                .build();
+            let parent = b.root().and_downcast::<gtk::Window>();
+            let folder_text = Rc::clone(&folder_text);
+            let show_folder = show_folder.clone();
+            glib::spawn_future_local(async move {
+                if let Ok(f) = picker.select_folder_future(parent.as_ref()).await
+                    && let Some(path) = f.path()
+                {
+                    folder_text.replace(display_folder(&path));
+                    show_folder();
+                }
+            });
+        });
+    }
+    let reset = gtk::Button::builder()
+        .icon_name("clipshot-close-symbolic")
+        .tooltip_text("Use the Usual Save Folder")
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .build();
+    {
+        let folder_text = Rc::clone(&folder_text);
+        let show_folder = show_folder.clone();
+        reset.connect_clicked(move |_| {
+            folder_text.replace(String::new());
+            show_folder();
+        });
+    }
+    folder.add_suffix(&choose);
+    folder.add_suffix(&reset);
+    let saves = |row: &adw::ComboRow| {
+        PresetAction::ALL
+            .get(row.selected() as usize)
+            .is_some_and(|a| a.saves())
+    };
+    folder.set_sensitive(saves(&action));
+    {
+        let folder = folder.downgrade();
+        action.connect_selected_notify(move |row| {
+            if let Some(f) = folder.upgrade() {
+                f.set_sensitive(saves(row));
+            }
+        });
+    }
+    list.append(&folder);
+    dialog.set_extra_child(Some(&list));
+    dialog.add_responses(&[("cancel", "_Cancel"), ("save", "_Save")]);
+    dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("save"));
+    dialog.set_close_response("cancel");
+    // A preset needs a name.
+    dialog.set_response_enabled("save", !name.text().trim().is_empty());
+    {
+        let dialog = dialog.downgrade();
+        name.connect_changed(move |e| {
+            if let Some(d) = dialog.upgrade() {
+                d.set_response_enabled("save", !e.text().trim().is_empty());
+            }
+        });
+    }
+    let settings = settings.clone();
+    dialog.connect_response(Some("save"), move |_, _| {
+        let chosen = PresetAction::ALL
+            .get(action.selected() as usize)
+            .copied()
+            .unwrap_or_default();
+        let preset = Preset {
+            name: name.text().trim().to_owned(),
+            action: chosen,
+            folder: if chosen.saves() {
+                folder_text.borrow().clone()
+            } else {
+                String::new()
+            },
+        };
+        let mut list = settings.presets();
+        match index.filter(|i| *i < list.len()) {
+            Some(i) => list[i] = preset,
+            None => list.push(preset),
+        }
+        settings.set_presets(&list);
+    });
+    dialog.present(Some(anchor));
 }
 
 fn display_folder(path: &std::path::Path) -> String {

@@ -17,6 +17,21 @@ use gtk::{gio, glib};
 
 use crate::{config, save};
 
+/// A folder as written in the settings: `~/...` is under the home folder,
+/// empty is the default save folder.
+pub fn expand_folder(text: &str) -> PathBuf {
+    let text = text.trim();
+    if text.is_empty() {
+        save::default_folder()
+    } else if text == "~" {
+        glib::home_dir()
+    } else if let Some(rest) = text.strip_prefix("~/") {
+        glib::home_dir().join(rest)
+    } else {
+        PathBuf::from(text)
+    }
+}
+
 #[derive(Clone)]
 pub struct Settings {
     inner: Option<gio::Settings>,
@@ -110,14 +125,7 @@ impl Settings {
 
     /// The save folder; empty means `~/Pictures/Screenshots`.
     pub fn save_folder(&self) -> PathBuf {
-        let text = self.string("save-folder");
-        if text.trim().is_empty() {
-            save::default_folder()
-        } else if let Some(rest) = text.strip_prefix("~/") {
-            glib::home_dir().join(rest)
-        } else {
-            PathBuf::from(text)
-        }
+        expand_folder(&self.string("save-folder"))
     }
 
     /// Stores the save folder, under the home folder as `~/...`.
@@ -335,6 +343,26 @@ impl Settings {
             && let Err(err) = s.set_strv("recent-colors", refs.as_slice())
         {
             log::warn!("cannot set recent-colors: {err}");
+        }
+    }
+
+    /// The overlay's named actions (W-05).
+    pub fn presets(&self) -> Vec<model::Preset> {
+        let Some(s) = &self.inner else {
+            return Vec::new();
+        };
+        s.value("presets")
+            .get::<Vec<(String, String, String)>>()
+            .map(model::Preset::from_tuples)
+            .unwrap_or_default()
+    }
+
+    pub fn set_presets(&self, presets: &[model::Preset]) {
+        let tuples: Vec<(String, String, String)> = presets.iter().map(|p| p.to_tuple()).collect();
+        if let Some(s) = &self.inner
+            && let Err(err) = s.set_value("presets", &tuples.to_variant())
+        {
+            log::warn!("cannot set presets: {err}");
         }
     }
 

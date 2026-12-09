@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use clipshot_core::geometry::PixelRect;
-use clipshot_core::settings::{AlsoCopy, DefaultAction, FormatChoice};
+use clipshot_core::settings::{AlsoCopy, DefaultAction, FormatChoice, PresetAction};
 
 use crate::app::Shared;
 use crate::platform::capture::Frame;
@@ -84,6 +84,28 @@ pub fn run_overlay(
     use crate::overlay::Action;
     let settings = shared.settings();
     settings.count_capture();
+    // A preset is one of the actions below, maybe with its own folder.
+    let (action, folder) = match action {
+        Action::Preset(i) => {
+            let Some(preset) = settings.presets().into_iter().nth(i) else {
+                log::warn!("preset {i} is gone");
+                return;
+            };
+            log::info!("preset {:?}", preset.name);
+            let folder = (!preset.folder.trim().is_empty())
+                .then(|| crate::settings::expand_folder(&preset.folder));
+            let action = match preset.action {
+                PresetAction::Copy => Action::Copy,
+                PresetAction::Save => Action::Save,
+                PresetAction::SaveAndCopy => Action::SaveAndCopy,
+                PresetAction::SaveAndCopyPath => Action::SaveAndCopyPath,
+                PresetAction::SaveAs => Action::SaveAs,
+                PresetAction::Annotate => Action::Annotate,
+            };
+            (action, folder)
+        }
+        a => (a, None),
+    };
     let action = match action {
         Action::Default => match settings.default_action() {
             DefaultAction::Copy => Action::Copy,
@@ -134,11 +156,11 @@ pub fn run_overlay(
         }
         Action::SaveAs => {
             let shared = Rc::clone(shared);
-            glib::spawn_future_local(async move { save_as(&shared, image).await });
+            glib::spawn_future_local(async move { save_as(&shared, image, folder).await });
         }
         _ => {
             let options = save::Options {
-                dir: settings.save_folder(),
+                dir: folder.unwrap_or_else(|| settings.save_folder()),
                 pattern: settings.file_name_pattern(),
                 if_exists: settings.if_exists(),
                 counter: settings.next_file_counter(),
@@ -205,10 +227,14 @@ async fn finish_save(
 
 /// Save As: GTK's file dialog, starting in the save folder with the
 /// pattern's name (PC-05).
-async fn save_as(shared: &Rc<Shared>, image: gtk::gdk::Texture) {
+async fn save_as(
+    shared: &Rc<Shared>,
+    image: gtk::gdk::Texture,
+    folder: Option<std::path::PathBuf>,
+) {
     let settings = shared.settings();
     let options = save::Options {
-        dir: settings.save_folder(),
+        dir: folder.unwrap_or_else(|| settings.save_folder()),
         pattern: settings.file_name_pattern(),
         if_exists: settings.if_exists(),
         counter: settings.next_file_counter(),

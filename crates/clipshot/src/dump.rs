@@ -232,7 +232,11 @@ fn build(surface: &str) -> Option<Built> {
             },
             Some(Box::new(|o, _| check_toolbar(o, FULL, Side::Inside, false))),
         ),
-        "overlay-more" => overlay_surface(
+        "overlay-more" => overlay_surface_with(
+            crate::overlay::Options {
+                presets: example_presets().into_iter().map(|p| p.name).collect(),
+                ..crate::overlay::Options::default()
+            },
             |st| {
                 select(st, PRESET_SELECTED);
                 st.menu_open = true;
@@ -1330,8 +1334,26 @@ fn history_surface(with_shots: bool) -> Option<Built> {
 }
 
 /// One page of Preferences, presented over a plain window.
+/// Two presets as a user might set them up (W-05).
+fn example_presets() -> Vec<clipshot_core::settings::Preset> {
+    use clipshot_core::settings::{Preset, PresetAction};
+    vec![
+        Preset {
+            name: "Save to Desktop".to_owned(),
+            action: PresetAction::Save,
+            folder: "~/Desktop".to_owned(),
+        },
+        Preset {
+            name: "Copy File Path".to_owned(),
+            action: PresetAction::SaveAndCopyPath,
+            folder: String::new(),
+        },
+    ]
+}
+
 fn prefs_surface(page: &str) -> Option<Built> {
     let settings = crate::settings::Settings::in_memory()?;
+    settings.set_presets(&example_presets());
     let dialog = crate::prefs::build(&settings, None);
     dialog.set_visible_page_name(page);
     let host = adw::ApplicationWindow::builder()

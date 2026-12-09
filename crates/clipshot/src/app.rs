@@ -381,6 +381,12 @@ fn open_overlay(
             .then(|| shared.settings.last_selection())
             .flatten(),
         windows,
+        presets: shared
+            .settings
+            .presets()
+            .into_iter()
+            .map(|p| p.name)
+            .collect(),
     };
     let on_event = {
         let shared = Rc::downgrade(shared);

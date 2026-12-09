@@ -144,6 +144,12 @@ pub const KEYS: &[KeySpec] = &[
     ),
     // General › Background
     key(
+        "presets",
+        Kind::Raw("a(sss)"),
+        "@a(sss) []",
+        "Named actions in the overlay's More menu: name, action, save folder",
+    ),
+    key(
         "show-tray-icon",
         Kind::Bool,
         "true",
@@ -361,6 +367,80 @@ impl From<IfExistsChoice> for crate::naming::IfExists {
             IfExistsChoice::Overwrite => Self::Overwrite,
             IfExistsChoice::Ask => Self::Ask,
         }
+    }
+}
+
+choice_enum!(
+    /// What a preset does (W-05).
+    PresetAction, PRESET_ACTIONS, {
+        #[default] Copy => "copy",
+        Save => "save",
+        SaveAndCopy => "save-and-copy",
+        SaveAndCopyPath => "save-and-copy-path",
+        SaveAs => "save-as",
+        Annotate => "annotate"
+    }
+);
+
+pub const PRESET_ACTIONS: &[&str] = &[
+    "copy",
+    "save",
+    "save-and-copy",
+    "save-and-copy-path",
+    "save-as",
+    "annotate",
+];
+
+impl PresetAction {
+    /// How the action reads in menus and Preferences.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Copy => "Copy",
+            Self::Save => "Save",
+            Self::SaveAndCopy => "Save and Copy",
+            Self::SaveAndCopyPath => "Save and Copy File Path",
+            Self::SaveAs => "Save As…",
+            Self::Annotate => "Annotate",
+        }
+    }
+
+    /// Whether the action writes a file, so a folder means something.
+    pub fn saves(self) -> bool {
+        matches!(self, Self::Save | Self::SaveAndCopy | Self::SaveAndCopyPath)
+    }
+}
+
+/// A named action for the overlay's More menu, with an optional save
+/// folder of its own (W-05).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preset {
+    pub name: String,
+    pub action: PresetAction,
+    /// Empty: the usual save folder.
+    pub folder: String,
+}
+
+impl Preset {
+    /// From the settings' `(name, action, folder)` tuples; unnamed ones are
+    /// dropped.
+    pub fn from_tuples(tuples: Vec<(String, String, String)>) -> Vec<Preset> {
+        tuples
+            .into_iter()
+            .filter(|(name, _, _)| !name.trim().is_empty())
+            .map(|(name, action, folder)| Preset {
+                name: name.trim().to_owned(),
+                action: PresetAction::parse(&action),
+                folder,
+            })
+            .collect()
+    }
+
+    pub fn to_tuple(&self) -> (String, String, String) {
+        (
+            self.name.clone(),
+            self.action.as_str().to_owned(),
+            self.folder.clone(),
+        )
     }
 }
 
@@ -637,5 +717,23 @@ mod tests {
         assert_eq!(accelerator_to_trigger("<Super>"), None);
         assert_eq!(accelerator_to_trigger("<Hyper>u"), None);
         assert_eq!(accelerator_to_trigger("<Super"), None);
+    }
+
+    #[test]
+    fn presets_round_trip_and_skip_unnamed() {
+        let presets = Preset::from_tuples(vec![
+            ("Save to Desktop".into(), "save".into(), "~/Desktop".into()),
+            ("  ".into(), "copy".into(), String::new()),
+            ("Odd".into(), "nonsense".into(), String::new()),
+        ]);
+        assert_eq!(presets.len(), 2);
+        assert_eq!(presets[0].action, PresetAction::Save);
+        assert!(presets[0].action.saves());
+        assert_eq!(presets[1].action, PresetAction::Copy);
+        assert_eq!(
+            presets[0].to_tuple(),
+            ("Save to Desktop".into(), "save".into(), "~/Desktop".into())
+        );
+        assert_eq!(PresetAction::ALL.len(), PRESET_ACTIONS.len());
     }
 }

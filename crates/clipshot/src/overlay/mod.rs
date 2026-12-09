@@ -33,6 +33,8 @@ pub enum Action {
     SaveAndCopyPath,
     SaveAs,
     Annotate,
+    /// A user's preset, by its place in the list (W-05).
+    Preset(usize),
 }
 
 impl From<selection::Action> for Action {
@@ -94,6 +96,8 @@ pub struct Options {
     /// Windows from the Clipshot Shell extension, bottom to top, in global
     /// logical coordinates; empty without the extension (CF-18, X-04).
     pub windows: Vec<clipshot_core::windows::WindowInfo>,
+    /// Names of the user's presets, for the More menu (W-05).
+    pub presets: Vec<String>,
 }
 
 impl Default for Options {
@@ -109,6 +113,7 @@ impl Default for Options {
             capture_on_release: false,
             ghost: None,
             windows: Vec::new(),
+            presets: Vec::new(),
         }
     }
 }
@@ -511,6 +516,7 @@ fn build_view(
     let chrome = Chrome::new(
         options.default_action,
         !options.windows.is_empty(),
+        &options.presets,
         on_action,
     );
     let root = gtk::Overlay::new();
@@ -894,6 +900,7 @@ fn chrome_action(
         ChromeAction::SaveAndCopy => run(inner, index, Action::SaveAndCopy),
         ChromeAction::SaveAndCopyPath => run(inner, index, Action::SaveAndCopyPath),
         ChromeAction::SaveAs => run(inner, index, Action::SaveAs),
+        ChromeAction::Preset(i) => run(inner, index, Action::Preset(i)),
         ChromeAction::Cancel => finish(inner, Event::Cancelled),
         ChromeAction::Preferences => finish(inner, Event::Preferences),
         ChromeAction::ToggleMenu => {

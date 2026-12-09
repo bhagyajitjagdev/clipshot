@@ -29,6 +29,8 @@ pub enum ChromeAction {
     SaveAs,
     FullScreen,
     Preferences,
+    /// A user's preset, by its place in the list (W-05).
+    Preset(usize),
 }
 
 /// Toolbar buttons in the order they always appear (rule 5); the bool says
@@ -110,7 +112,13 @@ pub struct Chrome {
 impl Chrome {
     /// `windows`: window outlines are available, so the hint mentions
     /// clicking a window.
-    pub fn new(default: DefaultAction, windows: bool, on_action: Rc<dyn Fn(ChromeAction)>) -> Self {
+    /// `presets`: names of the user's presets, listed in the More menu.
+    pub fn new(
+        default: DefaultAction,
+        windows: bool,
+        presets: &[String],
+        on_action: Rc<dyn Fn(ChromeAction)>,
+    ) -> Self {
         let layer = gtk::Fixed::new();
         let pill = osd_label();
         pill.add_css_class("clipshot-pill");
@@ -175,9 +183,24 @@ impl Chrome {
         menu.add_css_class("clipshot-menu");
         menu.set_cursor_from_name(Some("default"));
         menu.set_visible(false);
+        let mut presets_added = false;
         for item in MENU {
             let Some((name, action)) = item else {
                 menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                // The user's presets follow the built-in save actions (W-05).
+                if !presets_added && !presets.is_empty() {
+                    presets_added = true;
+                    for (i, preset) in presets.iter().enumerate() {
+                        let label = gtk::Label::new(Some(preset));
+                        label.set_xalign(0.0);
+                        let button = gtk::Button::builder().child(&label).build();
+                        button.update_property(&[gtk::accessible::Property::Label(preset)]);
+                        let on_action = Rc::clone(&on_action);
+                        button.connect_clicked(move |_| on_action(ChromeAction::Preset(i)));
+                        menu.append(&button);
+                    }
+                    menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                }
                 continue;
             };
             let Some(spec) = actions::find(Scope::Overlay, name) else {

@@ -60,6 +60,10 @@
       <default>'add-number'</default>
       <summary>What to do when the file name is taken</summary>
     </key>
+    <key name="presets" type="a(sss)">
+      <default>@a(sss) []</default>
+      <summary>Named actions in the overlay's More menu: name, action, save folder</summary>
+    </key>
     <key name="show-tray-icon" type="b">
       <default>true</default>
       <summary>Show an icon in the top bar when a tray host is available</summary>
