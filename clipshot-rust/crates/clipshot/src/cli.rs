@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use adw::prelude::*;
 use gtk::glib;
 
-use crate::{config, dump, platform};
+use crate::{config, dump, platform, save};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
@@ -32,6 +32,8 @@ pub enum Command {
 pub enum SelfTest {
     /// One real capture, written to a PNG (flashes the screen).
     Capture { out: PathBuf },
+    /// Crops a fixture image and saves it into DIR with the default name.
+    Save { dir: PathBuf },
 }
 
 /// Help text for the commands above, shown by `--help` next to the
@@ -105,6 +107,50 @@ pub fn run(command: Command) -> glib::ExitCode {
 
 fn self_test(test: SelfTest) -> glib::ExitCode {
     match test {
+        SelfTest::Save { dir } => {
+            // A 640x400 gradient, cropped to an odd-sized area.
+            let (w, h) = (640u32, 400u32);
+            let mut data = Vec::with_capacity((w * h * 4) as usize);
+            for y in 0..h {
+                for x in 0..w {
+                    data.extend_from_slice(&[(x % 256) as u8, (y % 256) as u8, 128, 255]);
+                }
+            }
+            let bytes = glib::Bytes::from_owned(data);
+            let texture = gtk::gdk::MemoryTexture::new(
+                w as i32,
+                h as i32,
+                gtk::gdk::MemoryFormat::R8g8b8a8,
+                &bytes,
+                w as usize * 4,
+            );
+            let crop = clipshot_core::geometry::PixelRect::new(37, 23, 301, 157);
+            let options = save::Options {
+                dir,
+                pattern: clipshot_core::naming::DEFAULT_PATTERN.to_owned(),
+                if_exists: clipshot_core::naming::IfExists::AddNumber,
+                counter: 1,
+            };
+            match glib::MainContext::default().block_on(save::save(
+                texture.upcast(),
+                Some(crop),
+                options,
+            )) {
+                Ok(saved) => {
+                    println!(
+                        "saved {}x{} -> {}",
+                        saved.width,
+                        saved.height,
+                        saved.path.display()
+                    );
+                    glib::ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("clipshot: {} ({err})", err.sentence());
+                    glib::ExitCode::FAILURE
+                }
+            }
+        }
         SelfTest::Capture { out } => {
             let capturer = platform::capture::capturer();
             match glib::MainContext::default().block_on(capturer.capture()) {
@@ -168,7 +214,10 @@ pub fn parse(args: &[OsString]) -> Result<Option<Command>, String> {
             [test, out] if test == "capture" => Ok(Some(Command::SelfTest(SelfTest::Capture {
                 out: PathBuf::from(out),
             }))),
-            _ => Err("usage: clipshot --self-test capture OUT.png".to_owned()),
+            [test, dir] if test == "save" => Ok(Some(Command::SelfTest(SelfTest::Save {
+                dir: PathBuf::from(dir),
+            }))),
+            _ => Err("usage: clipshot --self-test capture OUT.png | save DIR".to_owned()),
         },
         "--dump-ui" => match rest {
             [surface, out] => Ok(Some(Command::DumpUi {
@@ -238,6 +287,12 @@ mod tests {
             })))
         );
         assert!(parse(&args(&["--self-test", "capture"])).is_err());
+        assert_eq!(
+            parse(&args(&["--self-test", "save", "/tmp/d"])),
+            Ok(Some(Command::SelfTest(SelfTest::Save {
+                dir: "/tmp/d".into()
+            })))
+        );
         assert!(parse(&args(&["--self-test", "nope", "x.png"])).is_err());
     }
 

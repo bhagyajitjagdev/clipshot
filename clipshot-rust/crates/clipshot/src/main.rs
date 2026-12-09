@@ -3,6 +3,7 @@ mod cli;
 mod config;
 mod dump;
 mod platform;
+mod save;
 
 use gtk::glib;
 
