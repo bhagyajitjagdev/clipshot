@@ -13,10 +13,13 @@ repository = "https://github.com/bhagyajitjagdev/clipshot"
 # Minimum runtime versions are enforced here: never enable a newer feature.
 gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+gdk-wayland = { package = "gdk4-wayland", version = "0.11", features = ["v4_20"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1"
 # ashpd 0.13 and ksni 0.3 both use zbus 5 (ashpd 0.14 moved to zbus 6).
 # Both run on async-io, never tokio, so one zbus runtime serves the tree.
 ashpd = { version = "=0.13.13", default-features = false, features = ["async-io", "screenshot", "global_shortcuts"] }
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "async-await", "async-await-macro"] }
 ksni = { version = "=0.3.8", default-features = false, features = ["async-io"] }
 
 [workspace.lints.cargo]

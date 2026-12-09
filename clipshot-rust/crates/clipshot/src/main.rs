@@ -2,6 +2,7 @@ mod app;
 mod cli;
 mod config;
 mod dump;
+mod platform;
 
 use gtk::glib;
 

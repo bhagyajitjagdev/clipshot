@@ -10,11 +10,13 @@ use std::path::PathBuf;
 use adw::prelude::*;
 use gtk::glib;
 
-use crate::{config, dump};
+use crate::{config, dump, platform};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Version,
+    /// Print the capability probe as JSON.
+    PrintCaps,
     /// Render one surface, or `all` of them, to PNG.
     DumpUi {
         surface: String,
@@ -26,6 +28,11 @@ pub enum Command {
 /// `GApplication` options.
 pub const OPTIONS: &[(&str, &str, &str)] = &[
     ("version", "Print the version and exit", ""),
+    (
+        "print-caps",
+        "Print what the desktop offers, as JSON, and exit",
+        "",
+    ),
     (
         "dump-ui",
         "Render SURFACE to OUT.png (or all surfaces into a folder) and exit",
@@ -60,6 +67,16 @@ pub fn run(command: Command) -> glib::ExitCode {
             println!("{}", version_line());
             glib::ExitCode::SUCCESS
         }
+        Command::PrintCaps => {
+            // GTK is needed for the Wayland globals and the libadwaita
+            // version; the rest of the probe works without a display.
+            if gtk::init().is_ok() {
+                let _ = adw::init();
+            }
+            let caps = glib::MainContext::default().block_on(platform::caps::Caps::probe());
+            println!("{}", caps.to_json());
+            glib::ExitCode::SUCCESS
+        }
         Command::DumpUi { surface, out } => dump::run(&surface, &out),
     }
 }
@@ -86,6 +103,10 @@ pub fn parse(args: &[OsString]) -> Result<Option<Command>, String> {
         "--version" | "-v" => {
             no_more(rest, first)?;
             Ok(Some(Command::Version))
+        }
+        "--print-caps" => {
+            no_more(rest, first)?;
+            Ok(Some(Command::PrintCaps))
         }
         "--dump-ui" => match rest {
             [surface, out] => Ok(Some(Command::DumpUi {
@@ -131,6 +152,15 @@ mod tests {
         assert_eq!(parse(&args(&["--version"])), Ok(Some(Command::Version)));
         assert_eq!(parse(&args(&["-v"])), Ok(Some(Command::Version)));
         assert!(parse(&args(&["--version", "x"])).is_err());
+    }
+
+    #[test]
+    fn print_caps() {
+        assert_eq!(
+            parse(&args(&["--print-caps"])),
+            Ok(Some(Command::PrintCaps))
+        );
+        assert!(parse(&args(&["--print-caps", "x"])).is_err());
     }
 
     #[test]
