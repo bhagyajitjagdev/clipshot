@@ -6,10 +6,12 @@
 pub mod actions;
 pub mod annotation;
 pub mod docking;
+pub mod editing;
 pub mod geometry;
 pub mod naming;
 pub mod pixels;
 pub mod selection;
 pub mod settings;
 pub mod undo;
+pub mod viewport;
 pub mod windows;

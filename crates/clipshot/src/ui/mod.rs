@@ -2,6 +2,7 @@
 //! and icons, the action table's accelerators, and motion settings.
 
 pub mod motion;
+pub mod wrap;
 
 use clipshot_core::actions::{ACTIONS, Shortcut};
 use gtk::prelude::*;

@@ -52,6 +52,7 @@ cat > "$dir/bus.conf" <<'CONF'
   <type>session</type>
   <policy context="default">
     <allow send_destination="*"/>
+    <allow receive_sender="*"/>
     <allow own="*"/>
     <!-- mutter sends its WAYLAND_DISPLAY here, and dbus-broker-launch would
          forward it to the user's real systemd manager, breaking every app

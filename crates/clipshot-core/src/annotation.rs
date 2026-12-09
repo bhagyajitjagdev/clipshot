@@ -5,9 +5,40 @@
 //! Coordinates are image pixels. Objects stay editable until export; the
 //! GTK layer renders them and the same description is used for export.
 
+use std::sync::Arc;
+
 use crate::geometry::{PixelRect, Point, Rect, Size};
+use crate::pixels::Image;
 use crate::selection::{Corner, Edge};
 use crate::undo::History;
+
+/// A picture pasted or dropped into the editor (E-17). Shared, and equal
+/// only to itself, so comparing document states never compares pixels.
+#[derive(Clone)]
+pub struct SharedImage(pub Arc<Image>);
+
+impl SharedImage {
+    pub fn new(image: Image) -> Self {
+        Self(Arc::new(image))
+    }
+
+    /// Identifies the pixels, for caches of uploaded textures.
+    pub fn key(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
+}
+
+impl PartialEq for SharedImage {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::fmt::Debug for SharedImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SharedImage({}x{})", self.0.width(), self.0.height())
+    }
+}
 
 /// No object can be smaller than this on its longest side, in image pixels
 /// at scale 1 (A6).
@@ -203,7 +234,8 @@ pub enum Fill {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextStyle {
     Plain,
-    /// White outline around the letters, so they read on any background.
+    /// White letters in an outline of the colour, so they read on any
+    /// background (the mockup's look; black letters on light colours).
     #[default]
     Outline,
     /// Letters on a filled rounded box.
@@ -289,6 +321,11 @@ pub enum Shape {
         mode: RedactMode,
         strength: StrokeSize,
     },
+    /// A pasted picture, scaled into `rect`.
+    Image {
+        rect: Rect,
+        image: SharedImage,
+    },
 }
 
 /// A handle on a selected object.
@@ -323,6 +360,7 @@ impl Shape {
             Shape::Text { .. } => "Text",
             Shape::Step { .. } => "Step Number",
             Shape::Redact { .. } => "Redact",
+            Shape::Image { .. } => "Image",
         }
     }
 
@@ -331,7 +369,8 @@ impl Shape {
         match self {
             Shape::Rectangle { rect, .. }
             | Shape::Ellipse { rect }
-            | Shape::Redact { rect, .. } => *rect,
+            | Shape::Redact { rect, .. }
+            | Shape::Image { rect, .. } => *rect,
             Shape::Line { from, to } | Shape::Arrow { from, to } => Rect::from_points(*from, *to),
             Shape::Pen { points } | Shape::Highlighter { points } => points_bounds(points),
             Shape::Text {
@@ -359,7 +398,10 @@ impl Shape {
     pub fn visual_bounds(&self, style: &Style, scale: f64) -> Rect {
         let half = match self {
             Shape::Highlighter { .. } => style.stroke.highlighter_width(scale) / 2.0,
-            Shape::Text { .. } | Shape::Step { .. } | Shape::Redact { .. } => 0.0,
+            Shape::Text { .. }
+            | Shape::Step { .. }
+            | Shape::Redact { .. }
+            | Shape::Image { .. } => 0.0,
             // Arrow heads reach past the line by about two widths.
             Shape::Arrow { .. } => style.stroke.line_width(scale) * 2.5,
             _ => style.stroke.line_width(scale) / 2.0,
@@ -404,7 +446,7 @@ impl Shape {
             Shape::Highlighter { points } => {
                 polyline_distance(p, points) <= style.stroke.highlighter_width(scale) / 2.0 + tol
             }
-            Shape::Text { .. } | Shape::Redact { .. } => {
+            Shape::Text { .. } | Shape::Redact { .. } | Shape::Image { .. } => {
                 self.bounds(scale).inflate(tol).contains(p)
             }
             Shape::Step { center, size } => center.distance(p) <= size.step_radius(scale) + tol,
@@ -415,7 +457,8 @@ impl Shape {
         match self {
             Shape::Rectangle { rect, .. }
             | Shape::Ellipse { rect }
-            | Shape::Redact { rect, .. } => {
+            | Shape::Redact { rect, .. }
+            | Shape::Image { rect, .. } => {
                 *rect = rect.translate(dx, dy);
             }
             Shape::Line { from, to } | Shape::Arrow { from, to } => {
@@ -520,6 +563,21 @@ impl Shape {
                 rect: resize_box(*rect, handle, to, mods, min),
                 mode: *mode,
                 strength: *strength,
+            },
+            // A picture keeps its proportions from a corner unless Shift
+            // is held, the reverse of shapes.
+            Shape::Image { rect, image } => Shape::Image {
+                rect: resize_box(
+                    *rect,
+                    handle,
+                    to,
+                    DragMods {
+                        constrain: !mods.constrain,
+                        ..mods
+                    },
+                    min,
+                ),
+                image: image.clone(),
             },
             Shape::Pen { points } | Shape::Highlighter { points } => {
                 let before = points_bounds(points);
@@ -1099,7 +1157,18 @@ fn polyline_distance(p: Point, points: &[Point]) -> f64 {
     }
 }
 
-fn box_handles(b: Rect) -> Vec<(Handle, Point)> {
+/// The handle of box `b` under `p` within `target` (a square of that
+/// side), nearest first. Used for the crop frame.
+pub fn box_handle_at(b: Rect, p: Point, target: f64) -> Option<Handle> {
+    let half = target / 2.0;
+    box_handles(b)
+        .into_iter()
+        .filter(|(_, at)| (p.x - at.x).abs() <= half && (p.y - at.y).abs() <= half)
+        .min_by(|a, c| p.distance(a.1).total_cmp(&p.distance(c.1)))
+        .map(|(h, _)| h)
+}
+
+pub fn box_handles(b: Rect) -> Vec<(Handle, Point)> {
     let (cx, cy) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
     vec![
         (Handle::Corner(Corner::TopLeft), Point::new(b.x, b.y)),
@@ -1133,7 +1202,7 @@ fn constrain_line(a: Point, b: Point, constrain: bool) -> Point {
 
 /// The box a drag draws: square with `constrain`, centred on `start` with
 /// `from_center`.
-fn drag_box(start: Point, end: Point, mods: DragMods) -> Rect {
+pub fn drag_box(start: Point, end: Point, mods: DragMods) -> Rect {
     let (mut dx, mut dy) = (end.x - start.x, end.y - start.y);
     if mods.constrain {
         let side = dx.abs().max(dy.abs());
@@ -1155,7 +1224,7 @@ fn drag_box(start: Point, end: Point, mods: DragMods) -> Rect {
 /// Resizes a box by one of its eight handles. `constrain` keeps the aspect
 /// ratio (corners), `from_center` resizes about the centre. Each side stays
 /// at least `min`.
-fn resize_box(before: Rect, handle: Handle, to: Point, mods: DragMods, min: f64) -> Rect {
+pub fn resize_box(before: Rect, handle: Handle, to: Point, mods: DragMods, min: f64) -> Rect {
     let (left, right, top, bottom) = match handle {
         Handle::Corner(Corner::TopLeft) => (true, false, true, false),
         Handle::Corner(Corner::TopRight) => (false, true, true, false),

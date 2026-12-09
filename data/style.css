@@ -158,3 +158,132 @@
 .clipshot-sheet-keys {
   font-weight: bold;
 }
+
+/* Annotation editor (ED-01 to ED-07, mockup "Annotation editor"). */
+.editor-rail {
+  padding: 6px;
+}
+
+.editor-rail button.editor-tool {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+}
+
+.editor-rail button.editor-tool:checked {
+  background-color: alpha(currentColor, 0.14);
+}
+
+.editor-rail-sep {
+  margin: 5px 7px;
+}
+
+/* Neutral well around the image. */
+.editor-well {
+  background-color: color-mix(in srgb, var(--window-fg-color) 7%, var(--window-bg-color));
+}
+
+.editor-bar {
+  min-height: 40px;
+  padding: 8px 12px;
+  background-color: var(--window-bg-color);
+  box-shadow: inset 0 1px var(--border-color);
+}
+
+/* Editing a selected object: an accent line on top (ED-19). */
+.editor-bar.selecting {
+  box-shadow: inset 0 2px var(--accent-bg-color);
+}
+
+.editor-caption {
+  font-weight: bold;
+  color: var(--accent-color);
+}
+
+.editor-cap {
+  font-size: 0.9em;
+  color: alpha(currentColor, 0.6);
+}
+
+/* Colour swatches: a disc inside a ring that shows when checked (ED-05). */
+button.swatch {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 4px var(--window-bg-color), inset 0 0 0 5px rgb(0 0 0 / 18%);
+}
+
+button.swatch:checked,
+button.swatch.checked {
+  box-shadow: inset 0 0 0 2px var(--window-fg-color), inset 0 0 0 4px var(--window-bg-color),
+    inset 0 0 0 5px rgb(0 0 0 / 18%);
+}
+
+button.swatch > image {
+  -gtk-icon-size: 12px;
+  color: white;
+  -gtk-icon-shadow: 0 0 1px black;
+}
+
+button.swatch.light > image {
+  color: black;
+  -gtk-icon-shadow: none;
+}
+
+button.swatch-1 { background-color: #e01b24; }
+button.swatch-2 { background-color: #ff7800; }
+button.swatch-3 { background-color: #f6d32d; }
+button.swatch-4 { background-color: #2ec27e; }
+button.swatch-5 { background-color: #3584e4; }
+button.swatch-6 { background-color: #9141ac; }
+button.swatch-7 { background-color: #000000; }
+button.swatch-8 { background-color: #ffffff; }
+
+button.swatch-custom {
+  background: none;
+  padding: 5px;
+  box-shadow: none;
+}
+
+button.swatch-custom.checked {
+  box-shadow: inset 0 0 0 2px var(--window-fg-color);
+}
+
+/* Segmented S, M, L and similar choices (ED-06). */
+.editor-seg {
+  background-color: alpha(currentColor, 0.08);
+  border-radius: 9px;
+  padding: 3px;
+}
+
+.editor-seg > button {
+  background: none;
+  box-shadow: none;
+  border-radius: 6px;
+  min-height: 28px;
+  min-width: 20px;
+  padding: 0 7px;
+  font-weight: bold;
+}
+
+.editor-seg > button:checked {
+  background-color: var(--view-bg-color);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 18%);
+}
+
+@media (prefers-color-scheme: dark) {
+  .editor-seg > button:checked {
+    background-color: rgb(255 255 255 / 20%);
+  }
+}
+
+.bold-toggle {
+  font-weight: 900;
+}
+
+.crop-apply {
+  border-radius: 999px;
+  padding-left: 18px;
+  padding-right: 18px;
+}

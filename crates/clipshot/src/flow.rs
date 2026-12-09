@@ -78,6 +78,7 @@ pub fn run_overlay(
     shared: &Rc<Shared>,
     action: crate::overlay::Action,
     image: gtk::gdk::Texture,
+    scale: f64,
     window: &gtk::Window,
 ) {
     use crate::overlay::Action;
@@ -92,12 +93,19 @@ pub fn run_overlay(
         },
         a => a,
     };
-    let action = if action == Action::Annotate {
-        log::info!("the editor arrives in Phase 4; copying instead");
-        Action::Copy
-    } else {
-        action
-    };
+    if action == Action::Annotate {
+        // Opened once the overlay has closed, so it takes the focus.
+        let shared = Rc::clone(shared);
+        glib::idle_add_local_once(move || {
+            shared.open_editor(crate::editor::Input {
+                texture: image,
+                pixels: None,
+                scale,
+                title: "Annotate".to_owned(),
+            });
+        });
+        return;
+    }
     let also = match action {
         Action::Save => settings.also_copy(),
         Action::SaveAndCopy => AlsoCopy::Image,

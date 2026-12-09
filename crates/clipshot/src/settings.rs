@@ -255,6 +255,78 @@ impl Settings {
         self.bool("outline-windows")
     }
 
+    /// The tool the editor opens with.
+    pub fn editor_tool(&self) -> clipshot_core::annotation::Tool {
+        let name = self.string("editor-default-tool");
+        model::EDITOR_TOOLS
+            .iter()
+            .position(|n| *n == name)
+            .and_then(|i| clipshot_core::annotation::Tool::ALL.get(i).copied())
+            .unwrap_or(clipshot_core::annotation::Tool::Arrow)
+    }
+
+    pub fn editor_color(&self) -> clipshot_core::annotation::Rgba {
+        clipshot_core::annotation::Rgba::from_hex(&self.string("editor-default-color"))
+            .unwrap_or(clipshot_core::annotation::PALETTE[0])
+    }
+
+    pub fn editor_font(&self) -> String {
+        let f = self.string("editor-text-font");
+        if f.trim().is_empty() {
+            "Adwaita Sans".to_owned()
+        } else {
+            f
+        }
+    }
+
+    pub fn editor_stroke(&self) -> clipshot_core::annotation::StrokeSize {
+        use clipshot_core::annotation::StrokeSize;
+        match self.string("editor-stroke-size").as_str() {
+            "small" => StrokeSize::Small,
+            "large" => StrokeSize::Large,
+            _ => StrokeSize::Medium,
+        }
+    }
+
+    pub fn editor_close_after_finish(&self) -> bool {
+        self.bool("editor-close-after-finish")
+    }
+
+    pub fn editor_keep_tool(&self) -> bool {
+        self.bool("editor-keep-tool")
+    }
+
+    pub fn editor_remember_style(&self) -> bool {
+        self.bool("editor-remember-style")
+    }
+
+    /// Custom colours picked lately, newest first (E-07).
+    pub fn recent_colors(&self) -> Vec<clipshot_core::annotation::Rgba> {
+        match &self.inner {
+            Some(s) => s
+                .strv("recent-colors")
+                .iter()
+                .filter_map(|c| clipshot_core::annotation::Rgba::from_hex(c))
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Puts `c` first in the recent colours, keeping six.
+    pub fn add_recent_color(&self, c: clipshot_core::annotation::Rgba) {
+        let mut list = self.recent_colors();
+        list.retain(|x| *x != c);
+        list.insert(0, c);
+        list.truncate(6);
+        let hex: Vec<String> = list.iter().map(|c| c.to_hex()).collect();
+        let refs: Vec<&str> = hex.iter().map(String::as_str).collect();
+        if let Some(s) = &self.inner
+            && let Err(err) = s.set_strv("recent-colors", refs.as_slice())
+        {
+            log::warn!("cannot set recent-colors: {err}");
+        }
+    }
+
     pub fn delay_seconds(&self) -> u32 {
         self.int("delay-seconds").clamp(0, 60) as u32
     }

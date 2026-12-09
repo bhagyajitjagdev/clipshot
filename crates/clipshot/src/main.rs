@@ -2,6 +2,7 @@ mod app;
 mod cli;
 mod config;
 mod dump;
+mod editor;
 mod flow;
 mod logging;
 mod overlay;

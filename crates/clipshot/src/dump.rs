@@ -53,6 +53,19 @@ const SURFACES: &[&str] = &[
     "overlay-ghost",
     "overlay-contrast",
     "overlay-2x",
+    "editor-select",
+    "editor-rectangle",
+    "editor-ellipse",
+    "editor-arrow",
+    "editor-line",
+    "editor-pen",
+    "editor-highlighter",
+    "editor-text",
+    "editor-step",
+    "editor-redact",
+    "editor-crop",
+    "editor-export",
+    "editor-text-scaling",
 ];
 
 /// The mockup's "Near the bottom edge" preset, and the whole screen.
@@ -124,6 +137,20 @@ pub fn run(surface: &str, out: &Path) -> glib::ExitCode {
 }
 
 fn build(surface: &str) -> Option<Built> {
+    if let Some(name) = surface.strip_prefix("editor-") {
+        // Rendered after two frames: no fades half way.
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_enable_animations(false);
+        }
+        return match name {
+            "export" => editor_export(),
+            "text-scaling" => editor_text_scaling(),
+            tool => clipshot_core::annotation::Tool::ALL
+                .into_iter()
+                .find(|t| editor_tool_name(*t) == tool)
+                .and_then(editor_surface),
+        };
+    }
     match surface {
         "test" => Some(test_window().into()),
         "icons" => Some(icons_window().into()),
@@ -824,4 +851,283 @@ fn render(
         .save_to_png(path)
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok((w, h, texture))
+}
+
+// ----- editor (Phase 4) -----
+
+/// The reference image for the export check (task 4.3).
+const EXPORT_REFERENCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/editor-export.png");
+
+fn editor_tool_name(tool: clipshot_core::annotation::Tool) -> &'static str {
+    use clipshot_core::annotation::Tool;
+    match tool {
+        Tool::Select => "select",
+        Tool::Rectangle => "rectangle",
+        Tool::Ellipse => "ellipse",
+        Tool::Arrow => "arrow",
+        Tool::Line => "line",
+        Tool::Pen => "pen",
+        Tool::Highlighter => "highlighter",
+        Tool::Text => "text",
+        Tool::Step => "step",
+        Tool::Redact => "redact",
+        Tool::Crop => "crop",
+    }
+}
+
+/// The editor with the mockup's scene, 1120x608 like the mockup.
+fn editor_fixture() -> Option<(
+    crate::editor::Editor,
+    Option<clipshot_core::annotation::ObjectId>,
+)> {
+    use clipshot_core::annotation::{PALETTE, StrokeSize, Tool};
+    let texture = crate::editor::fixture::image()?;
+    let options = crate::editor::Options {
+        tool: Tool::Select,
+        styles: clipshot_core::editing::ToolStyles::new(
+            PALETTE[0],
+            StrokeSize::Medium,
+            "Adwaita Sans",
+        ),
+        keep_tool: true,
+        close_after_finish: false,
+    };
+    let input = crate::editor::Input {
+        texture,
+        pixels: None,
+        scale: 1.0,
+        title: "Annotate".to_owned(),
+    };
+    let editor = crate::editor::Editor::build(input, options, None, None, Vec::new());
+    editor.window().set_default_size(1120, 608);
+    let rect = editor.with_session(crate::editor::fixture::marks);
+    Some((editor, rect))
+}
+
+/// The editor with one tool active; with Select, the rectangle selected,
+/// as the mockup shows it. Checks that the bar shows that tool's controls.
+fn editor_surface(tool: clipshot_core::annotation::Tool) -> Option<Built> {
+    use clipshot_core::annotation::Tool;
+    let (editor, rect) = editor_fixture()?;
+    editor.with_session(|s| {
+        s.set_tool(tool);
+        s.select(if tool == Tool::Select { rect } else { None });
+    });
+    let expected = match tool {
+        Tool::Select | Tool::Rectangle | Tool::Ellipse => "shape",
+        Tool::Arrow | Tool::Line | Tool::Pen => "stroke",
+        Tool::Highlighter => "highlighter",
+        Tool::Text => "text",
+        Tool::Step => "step",
+        Tool::Redact => "redact",
+        Tool::Crop => "crop",
+    };
+    let check = {
+        let editor = editor.clone();
+        Box::new(move |_: &gdk::Texture| {
+            let page = editor.bar_page();
+            if page.as_deref() == Some(expected) {
+                Ok(format!(
+                    "{} tool, bar shows the {expected} controls",
+                    tool.label()
+                ))
+            } else {
+                Err(format!(
+                    "{} tool: bar shows {page:?}, expected {expected}",
+                    tool.label()
+                ))
+            }
+        }) as Check
+    };
+    Some(Built {
+        window: editor.window().clone().upcast(),
+        scale: 1.0,
+        check: Some(check),
+        _keep: Some(Box::new(editor)),
+    })
+}
+
+/// Export renders the scene at 1:1 and matches the stored reference.
+fn editor_export() -> Option<Built> {
+    let (editor, _) = editor_fixture()?;
+    editor.with_session(|s| s.select(None));
+    let check = {
+        let editor = editor.clone();
+        Box::new(move |_: &gdk::Texture| {
+            let exported = editor.export().ok_or("export rendered nothing")?;
+            let out = Path::new("target/ui-dump/editor-export-image.png");
+            if let Some(dir) = out.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = exported.save_to_png(out);
+            compare_reference(&exported, Path::new(EXPORT_REFERENCE))
+        }) as Check
+    };
+    Some(Built {
+        window: editor.window().clone().upcast(),
+        scale: 1.0,
+        check: Some(check),
+        _keep: Some(Box::new(editor)),
+    })
+}
+
+/// Compares an image with a stored reference: the same size, and at most
+/// 0.5% of pixels differing by more than 24 in a channel.
+fn compare_reference(got: &gdk::Texture, reference: &Path) -> Result<String, String> {
+    if !reference.exists() {
+        if let Some(dir) = reference.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        got.save_to_png(reference).map_err(|e| e.to_string())?;
+        return Err(format!(
+            "no reference yet; wrote {}: look at it, then run again",
+            reference.display()
+        ));
+    }
+    let want = gdk::Texture::from_filename(reference).map_err(|e| e.to_string())?;
+    if (got.width(), got.height()) != (want.width(), want.height()) {
+        return Err(format!(
+            "size {}x{}, reference {}x{}",
+            got.width(),
+            got.height(),
+            want.width(),
+            want.height()
+        ));
+    }
+    let a = crate::save::download(got).map_err(|e| e.to_string())?;
+    let b = crate::save::download(&want).map_err(|e| e.to_string())?;
+    let mut off = 0usize;
+    let mut largest = 0u8;
+    for (pa, pb) in a.data().chunks(4).zip(b.data().chunks(4)) {
+        let d = pa
+            .iter()
+            .zip(pb)
+            .map(|(x, y)| x.abs_diff(*y))
+            .max()
+            .unwrap_or(0);
+        largest = largest.max(d);
+        if d > 24 {
+            off += 1;
+        }
+    }
+    let total = (a.width() * a.height()) as usize;
+    if off * 200 > total {
+        return Err(format!(
+            "{off} of {total} pixels differ from the reference by more than 24 (largest {largest})"
+        ));
+    }
+    Ok(format!(
+        "export {}x{} matches the reference ({off} pixels off by more than 24, largest difference {largest})",
+        a.width(),
+        a.height()
+    ))
+}
+
+/// A text's selection box is the same at text scaling 0.77, 1.25 and 1,
+/// and holds the drawn letters (task 4.8, A3).
+fn editor_text_scaling() -> Option<Built> {
+    use clipshot_core::annotation::{PALETTE, Rgba, Shape, StrokeSize, Tool};
+    use clipshot_core::editing::TextMetrics;
+    use clipshot_core::geometry::Point;
+    let white = clipshot_core::pixels::Image::filled(480, 160, Rgba::rgb(255, 255, 255));
+    let texture = crate::editor::render::texture_from(white);
+    let options = crate::editor::Options {
+        tool: Tool::Text,
+        styles: clipshot_core::editing::ToolStyles::new(
+            PALETTE[0],
+            StrokeSize::Medium,
+            "Adwaita Sans",
+        ),
+        keep_tool: true,
+        close_after_finish: false,
+    };
+    let input = crate::editor::Input {
+        texture,
+        pixels: None,
+        scale: 1.0,
+        title: "Annotate".to_owned(),
+    };
+    let editor = crate::editor::Editor::build(input, options, None, None, Vec::new());
+    editor.window().set_default_size(760, 620);
+    editor.with_session(|s| {
+        s.press(Point::new(40.0, 80.0), 3.0, 12.0);
+        s.text_insert("Rename this");
+        s.finish_text();
+    });
+    let check = {
+        let editor = editor.clone();
+        Box::new(move |_: &gdk::Texture| {
+            let shape = editor
+                .with_session(|s| s.selected_object().map(|o| o.shape.clone()))
+                .ok_or("no text was made")?;
+            let Shape::Text { origin, size, .. } = &shape else {
+                return Err("not a text".into());
+            };
+            let settings = gtk::Settings::default().ok_or("no settings")?;
+            let before = settings.gtk_xft_dpi();
+            let mut extents = Vec::new();
+            for factor in [0.77, 1.25, 1.0] {
+                settings.set_gtk_xft_dpi((96.0 * factor * 1024.0) as i32);
+                extents.push((factor, crate::editor::text::Metrics.extent(&shape)));
+            }
+            settings.set_gtk_xft_dpi(before);
+            let first = extents[0].1;
+            for (factor, e) in &extents {
+                if (e.w - first.w).abs() > 0.01 || (e.h - first.h).abs() > 0.01 {
+                    return Err(format!(
+                        "box is {:.1}x{:.1} at text scaling {factor}, {:.1}x{:.1} at 0.77",
+                        e.w, e.h, first.w, first.h
+                    ));
+                }
+            }
+            let exported = editor.export().ok_or("export rendered nothing")?;
+            let img = crate::save::download(&exported).map_err(|e| e.to_string())?;
+            let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
+            for y in 0..img.height() {
+                for x in 0..img.width() {
+                    let p = img.pixel(x, y);
+                    if p.r < 250 || p.g < 250 || p.b < 250 {
+                        x0 = x0.min(x);
+                        y0 = y0.min(y);
+                        x1 = x1.max(x + 1);
+                        y1 = y1.max(y + 1);
+                    }
+                }
+            }
+            if x0 == u32::MAX {
+                return Err("nothing was drawn".into());
+            }
+            let b = shape.bounds(1.0);
+            let inside = f64::from(x0) >= b.x - 1.0
+                && f64::from(y0) >= b.y - 1.0
+                && f64::from(x1) <= b.right() + 1.0
+                && f64::from(y1) <= b.bottom() + 1.0;
+            let ink_w = f64::from(x1 - x0);
+            if !inside || b.w > ink_w + size * 0.5 {
+                return Err(format!(
+                    "box {:.0},{:.0} {:.0}x{:.0} does not fit the drawn text {x0},{y0} {}x{}",
+                    b.x,
+                    b.y,
+                    b.w,
+                    b.h,
+                    x1 - x0,
+                    y1 - y0
+                ));
+            }
+            let _ = origin;
+            Ok(format!(
+                "box {:.1}x{:.1} at text scaling 0.77, 1.25 and 1; drawn text {}x{} inside it",
+                first.w,
+                first.h,
+                x1 - x0,
+                y1 - y0
+            ))
+        }) as Check
+    };
+    Some(Built {
+        window: editor.window().clone().upcast(),
+        scale: 1.0,
+        check: Some(check),
+        _keep: Some(Box::new(editor)),
+    })
 }

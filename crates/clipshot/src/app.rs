@@ -58,6 +58,12 @@ pub struct Shared {
     /// Activation token from the last shortcut press; the window opened in
     /// response presents with it to get focus (taken by the overlay).
     activation_token: RefCell<Option<String>>,
+    /// Scale of the latest capture (image pixels per logical pixel).
+    last_scale: std::cell::Cell<f64>,
+    /// Open editors, kept alive until their windows close.
+    editors: RefCell<Vec<crate::editor::Editor>>,
+    /// The tool styles of the last editor closed (E-07).
+    editor_styles: RefCell<Option<clipshot_core::editing::ToolStyles>>,
 }
 
 impl Shared {
@@ -76,6 +82,45 @@ impl Shared {
     /// The token for the window about to open, used once.
     pub fn take_activation_token(&self) -> Option<String> {
         self.activation_token.take()
+    }
+
+    pub fn editor_styles(&self) -> Option<clipshot_core::editing::ToolStyles> {
+        self.editor_styles.borrow().clone()
+    }
+
+    pub fn set_editor_styles(&self, styles: clipshot_core::editing::ToolStyles) {
+        self.editor_styles.replace(Some(styles));
+    }
+
+    /// Lets go of an editor whose window is closing.
+    pub fn forget_editor(&self, inner: &crate::editor::Inner) {
+        let ptr: *const crate::editor::Inner = inner;
+        let gone: Vec<crate::editor::Editor> = {
+            let mut editors = self.editors.borrow_mut();
+            let (gone, keep) = std::mem::take(&mut *editors)
+                .into_iter()
+                .partition(|e| e.is(ptr));
+            *editors = keep;
+            gone
+        };
+        // Dropped after the close handler has returned.
+        glib::idle_add_local_once(move || drop(gone));
+    }
+
+    /// Makes `texture` the latest capture, for the notification buttons.
+    pub fn set_last_image(&self, texture: gtk::gdk::Texture, scale: f64) {
+        self.last_frame.replace(Some(Rc::new(Frame {
+            texture,
+            elapsed: std::time::Duration::ZERO,
+        })));
+        self.last_scale.set(scale);
+    }
+
+    /// Opens the editor on an image.
+    pub fn open_editor(self: &Rc<Self>, input: crate::editor::Input) {
+        if let Some(editor) = crate::editor::Editor::open(self, input) {
+            self.editors.borrow_mut().push(editor);
+        }
     }
 }
 
@@ -121,6 +166,9 @@ fn startup(app: &adw::Application) {
         capturing: std::cell::Cell::new(false),
         overlay: RefCell::new(None),
         pending_delay: RefCell::new(None),
+        last_scale: std::cell::Cell::new(1.0),
+        editors: RefCell::new(Vec::new()),
+        editor_styles: RefCell::new(None),
     });
     shared.settings.import_old_config_once();
     platform::shortcuts::start(&shared);
@@ -147,9 +195,7 @@ fn install_actions(app: &adw::Application, shared: &Rc<Shared>) {
             not_built_yet(action::PREFERENCES, "Phase 5")
         }),
         entry(action::QUIT, quit),
-        entry(action::ANNOTATE_LAST, |_| {
-            not_built_yet(action::ANNOTATE_LAST, "Phase 4")
-        }),
+        entry(action::ANNOTATE_LAST, annotate_last),
         entry(action::SAVE_LAST, save_last),
         entry(action::CANCEL_DELAY, cancel_delay),
     ]);
@@ -167,9 +213,7 @@ fn install_actions(app: &adw::Application, shared: &Rc<Shared>) {
     app.add_action_entries([
         with_string(action::OPEN_FILE, |_, uri| open_uri(uri)),
         with_string(action::SHOW_IN_FILES, |_, uri| show_in_files(uri)),
-        with_string(action::ANNOTATE_FILE, |_, _| {
-            not_built_yet(action::ANNOTATE_FILE, "Phase 4")
-        }),
+        with_string(action::ANNOTATE_FILE, annotate_file),
         with_string(action::SAMPLE_NOTIFICATION, |shared, kind| {
             let shared = Rc::clone(shared);
             glib::spawn_future_local(async move {
@@ -283,12 +327,14 @@ fn overlay_finished(shared: &Rc<Shared>, frame: Rc<Frame>, event: crate::overlay
             selection,
             connector,
             image,
+            scale,
             window,
         } => {
             shared.last_frame.replace(Some(Rc::clone(&frame)));
+            shared.last_scale.set(scale);
             shared.settings.set_last_selection(&connector, selection);
             match image {
-                Some(image) => flow::run_overlay(shared, action, image, &window),
+                Some(image) => flow::run_overlay(shared, action, image, scale, &window),
                 None => {
                     log::warn!("the selection is outside the capture");
                     if let Some(app) = shared.app() {
@@ -397,6 +443,49 @@ fn start_capture(shared: &Rc<Shared>, full_screen: bool) {
     });
 }
 
+/// Opens the latest capture in the editor (the Copied notification).
+fn annotate_last(shared: &Rc<Shared>) {
+    let Some(frame) = shared.last_frame.borrow().clone() else {
+        log::info!("nothing captured yet to annotate");
+        return;
+    };
+    shared.open_editor(crate::editor::Input {
+        texture: frame.texture.clone(),
+        pixels: None,
+        scale: shared.last_scale.get(),
+        title: "Annotate".to_owned(),
+    });
+}
+
+/// Opens an image file in the editor (W-10, `--edit FILE`).
+fn annotate_file(shared: &Rc<Shared>, uri: String) {
+    let file = gio::File::for_uri(&uri);
+    match gtk::gdk::Texture::from_file(&file) {
+        Ok(texture) => {
+            let title = file
+                .basename()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "Annotate".to_owned());
+            shared.open_editor(crate::editor::Input {
+                texture,
+                pixels: None,
+                scale: 1.0,
+                title,
+            });
+        }
+        Err(err) => {
+            log::warn!("cannot open {uri}: {err}");
+            if let Some(app) = shared.app() {
+                notify::failed(
+                    &app,
+                    "Image Not Opened",
+                    "The file is not an image Clipshot can read.",
+                );
+            }
+        }
+    }
+}
+
 /// Saves the latest capture (the Copied notification's Save button).
 fn save_last(shared: &Rc<Shared>) {
     let Some(frame) = shared.last_frame.borrow().clone() else {
@@ -418,6 +507,9 @@ fn save_last(shared: &Rc<Shared>) {
 fn quit(shared: &Rc<Shared>) {
     if let Some(overlay) = shared.overlay.take() {
         overlay.close();
+    }
+    for editor in shared.editors.take() {
+        editor.window().destroy();
     }
     shared.hold.borrow_mut().take();
     if let Some(app) = shared.app() {

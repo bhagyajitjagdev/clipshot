@@ -62,6 +62,9 @@ pub enum Event {
         connector: String,
         /// The selected pixels.
         image: Option<gdk::Texture>,
+        /// Image pixels per logical pixel of the capture (the editor's
+        /// default sizes grow with it, ED-30).
+        scale: f64,
         /// The overlay window, still open and focused while this event is
         /// handled, so the clipboard can be set from it (0.8).
         window: gtk::Window,
@@ -328,6 +331,7 @@ fn schedule_script(inner: &Rc<Inner>, script: &str) {
         .collect();
     let action = match action {
         "copy" => Action::Copy,
+        "annotate" => Action::Annotate,
         "save" => Action::Save,
         "save-and-copy" => Action::SaveAndCopy,
         "save-and-copy-path" => Action::SaveAndCopyPath,
@@ -960,6 +964,7 @@ fn run(inner: &Rc<Inner>, index: usize, action: Action) {
         selection: global,
         connector,
         image,
+        scale: inner.map.scale(),
         window,
     };
     let duration = crate::ui::motion::duration(&canvas, 120, 0);

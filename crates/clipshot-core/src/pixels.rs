@@ -458,11 +458,17 @@ pub fn redact_patch(
             Some(patch)
         }
         RedactMode::Pixelate => {
-            // Pixelate needs the ring around the area, so work on a copy of
-            // the base and cut the area out afterwards.
-            let mut work = base.clone();
-            work.pixelate(r, pixel_block(strength, scale));
-            work.crop(r)
+            // Pixelate samples the one-pixel ring around the area, so work
+            // on the area plus that ring (where the image has one) and cut
+            // the area out afterwards.
+            let x0 = r.x.saturating_sub(1);
+            let y0 = r.y.saturating_sub(1);
+            let x1 = (r.right() + 1).min(base.width());
+            let y1 = (r.bottom() + 1).min(base.height());
+            let mut work = base.crop(PixelRect::new(x0, y0, x1 - x0, y1 - y0))?;
+            let inner = PixelRect::new(r.x - x0, r.y - y0, r.w, r.h);
+            work.pixelate(inner, pixel_block(strength, scale));
+            work.crop(inner)
         }
     }
 }
@@ -666,5 +672,37 @@ mod tests {
         );
         assert_eq!(blur_radius(StrokeSize::Large, 2.0), 32);
         assert_eq!(pixel_block(StrokeSize::Small, 1.0), 8);
+    }
+
+    #[test]
+    fn pixelate_patch_matches_pixelating_the_whole_image() {
+        let mut base = Image::new(64, 48);
+        for y in 0..48 {
+            for x in 0..64 {
+                base.set_pixel(
+                    x,
+                    y,
+                    Rgba::rgb((x * 4) as u8, (y * 5) as u8, ((x ^ y) * 3) as u8),
+                );
+            }
+        }
+        for r in [
+            PixelRect::new(10, 7, 30, 20),
+            PixelRect::new(0, 0, 20, 15),
+            PixelRect::new(40, 30, 24, 18),
+        ] {
+            let patch = redact_patch(
+                &base,
+                r,
+                RedactMode::Pixelate,
+                StrokeSize::Small,
+                Rgba::rgb(0, 0, 0),
+                1.0,
+            )
+            .expect("patch");
+            let mut whole = base.clone();
+            whole.pixelate(r, pixel_block(StrokeSize::Small, 1.0));
+            assert_eq!(patch.data(), whole.crop(r).expect("crop").data(), "{r:?}");
+        }
     }
 }
