@@ -1,51 +1,244 @@
-//! The overlay's widgets above the canvas: size pill and magnifier caption
-//! (OV-09, OV-19). The toolbar, menu and hint bar join them in later tasks.
+//! The overlay's widgets above the canvas: action toolbar, More menu, size
+//! pill and magnifier caption (OV-09 to OV-12, OV-16, OV-19, PC-01).
 
+use std::cell::Cell;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use clipshot_core::actions::{self, Scope};
 use clipshot_core::annotation::Rgba;
-use clipshot_core::docking;
+use clipshot_core::docking::{self, Side, ToolbarPlacement};
 use clipshot_core::geometry::{Point, Rect, Size};
 use clipshot_core::pixels::Image;
 use clipshot_core::selection::State;
-use gtk::prelude::*;
+use clipshot_core::settings::DefaultAction;
 
 use super::ViewState;
 use super::paint::{self, Scene};
 
-/// The toolbar size used for placing the pill until the real toolbar is
-/// measured (the mockup's fallback size).
-const TOOLBAR_ESTIMATE: Size = Size::new(380.0, 56.0);
+/// What a click in the chrome asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChromeAction {
+    Copy,
+    Save,
+    Annotate,
+    Cancel,
+    ToggleMenu,
+    SaveAndCopy,
+    SaveAndCopyPath,
+    SaveAs,
+    FullScreen,
+    Preferences,
+}
+
+/// Toolbar buttons in the order they always appear (rule 5); the bool says
+/// whether the button has a label.
+const TOOLBAR: [(&str, ChromeAction, bool); 5] = [
+    ("copy", ChromeAction::Copy, true),
+    ("save", ChromeAction::Save, true),
+    ("annotate", ChromeAction::Annotate, true),
+    ("more", ChromeAction::ToggleMenu, false),
+    ("cancel", ChromeAction::Cancel, false),
+];
+
+/// More menu items that exist in this version; `None` is a separator.
+/// Presets (7.2) and text recognition (7.3) join it later.
+const MENU: [Option<(&str, ChromeAction)>; 6] = [
+    Some(("save-and-copy", ChromeAction::SaveAndCopy)),
+    Some(("save-and-copy-path", ChromeAction::SaveAndCopyPath)),
+    Some(("save-as", ChromeAction::SaveAs)),
+    None,
+    Some(("full-screen", ChromeAction::FullScreen)),
+    Some(("preferences", ChromeAction::Preferences)),
+];
+
+/// Where the toolbar and menu ended up, for checks.
+#[derive(Clone, Debug)]
+pub struct Report {
+    pub toolbar: Option<(Rect, Side)>,
+    pub buttons: Vec<String>,
+    pub menu: Option<Rect>,
+}
+
+struct ToolButton {
+    #[allow(dead_code, reason = "Tab focuses it from task 3.5")]
+    button: gtk::Button,
+    content: Option<adw::ButtonContent>,
+    label: &'static str,
+}
 
 pub struct Chrome {
     pub layer: gtk::Fixed,
     pill: gtk::Label,
     caption: gtk::Label,
+    toolbar: gtk::Box,
+    buttons: Vec<ToolButton>,
+    menu: gtk::Box,
+    placement: Cell<Option<(ToolbarPlacement, Size)>>,
+    menu_at: Cell<Option<Rect>>,
 }
 
 impl Chrome {
-    pub fn new() -> Self {
+    pub fn new(default: DefaultAction, on_action: Rc<dyn Fn(ChromeAction)>) -> Self {
         let layer = gtk::Fixed::new();
         let pill = osd_label();
         pill.add_css_class("clipshot-pill");
         let caption = osd_label();
         caption.add_css_class("clipshot-pill");
+
+        let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        toolbar.add_css_class("clipshot-osd");
+        toolbar.add_css_class("clipshot-toolbar");
+        toolbar.set_cursor_from_name(Some("default"));
+        toolbar.set_visible(false);
+        let default_name = match default {
+            DefaultAction::Copy => "copy",
+            DefaultAction::Save | DefaultAction::SaveAndCopy => "save",
+            DefaultAction::Edit => "annotate",
+        };
+        let mut buttons = Vec::new();
+        for (name, action, labelled) in TOOLBAR {
+            if name == "more" {
+                toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+            }
+            let Some(spec) = actions::find(Scope::Overlay, name) else {
+                continue;
+            };
+            let icon = spec.icon.unwrap_or_default();
+            let (button, content) = if labelled {
+                let content = adw::ButtonContent::builder()
+                    .icon_name(icon)
+                    .label(spec.label)
+                    .build();
+                (
+                    gtk::Button::builder().child(&content).build(),
+                    Some(content),
+                )
+            } else {
+                let b = gtk::Button::from_icon_name(icon);
+                b.add_css_class("image-button");
+                (b, None)
+            };
+            // The default action is a filled chip and says so (PC-01).
+            let tooltip = if name == default_name {
+                button.add_css_class("default");
+                format!("{}. Default action, runs on Enter", spec.tooltip)
+            } else {
+                spec.tooltip.to_owned()
+            };
+            button.set_tooltip_text(Some(&tooltip));
+            button.update_property(&[gtk::accessible::Property::Label(spec.label)]);
+            button.set_focus_on_click(false);
+            let on_action = Rc::clone(&on_action);
+            button.connect_clicked(move |_| on_action(action));
+            toolbar.append(&button);
+            buttons.push(ToolButton {
+                button,
+                content,
+                label: spec.label,
+            });
+        }
+
+        let menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        menu.add_css_class("clipshot-osd");
+        menu.add_css_class("clipshot-menu");
+        menu.set_cursor_from_name(Some("default"));
+        menu.set_visible(false);
+        for item in MENU {
+            let Some((name, action)) = item else {
+                menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                continue;
+            };
+            let Some(spec) = actions::find(Scope::Overlay, name) else {
+                continue;
+            };
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 24);
+            let label = gtk::Label::new(Some(spec.label));
+            label.set_hexpand(true);
+            label.set_xalign(0.0);
+            row.append(&label);
+            if let actions::Shortcut::Keys(keys) = spec.shortcut
+                && let Some(text) = actions::key_label(keys[0])
+            {
+                let hint = gtk::Label::new(Some(&text));
+                hint.add_css_class("clipshot-menu-hint");
+                row.append(&hint);
+            }
+            let button = gtk::Button::builder().child(&row).build();
+            button.update_property(&[gtk::accessible::Property::Label(spec.label)]);
+            let on_action = Rc::clone(&on_action);
+            button.connect_clicked(move |_| on_action(action));
+            menu.append(&button);
+        }
+
         layer.put(&pill, 0.0, 0.0);
         layer.put(&caption, 0.0, 0.0);
+        layer.put(&toolbar, 0.0, 0.0);
+        layer.put(&menu, 0.0, 0.0);
         Self {
             layer,
             pill,
             caption,
+            toolbar,
+            buttons,
+            menu,
+            placement: Cell::new(None),
+            menu_at: Cell::new(None),
+        }
+    }
+
+    /// The toolbar, for the reveal animation.
+    pub fn toolbar(&self) -> &gtk::Box {
+        &self.toolbar
+    }
+
+    /// The toolbar's and menu's current places, for checks.
+    pub fn report(&self) -> Report {
+        Report {
+            toolbar: self
+                .placement
+                .get()
+                .filter(|_| self.toolbar.is_visible())
+                .map(|(p, size)| (Rect::new(p.origin.x, p.origin.y, size.w, size.h), p.side)),
+            buttons: self.buttons.iter().map(|b| b.label.to_owned()).collect(),
+            menu: self.menu_at.get().filter(|_| self.menu.is_visible()),
         }
     }
 
     /// Moves and fills the widgets for the current state.
     pub fn update(&self, scene: &Scene, state: &ViewState, pixels: Option<&Image>) {
         let bounds = Rect::new(0.0, 0.0, scene.monitor.logical.w, scene.monitor.logical.h);
-
-        // Size pill: image pixels, with the origin while adjusting (OV-09).
         let selection = state
             .selection
             .rect()
             .filter(|_| state.selection.state() != State::Ready);
+
+        // Toolbar: shown only once a selection is made, never while drawing
+        // or adjusting, so it does not chase the pointer (rule 6).
+        let side = match selection.filter(|_| state.selection.state() == State::Selected) {
+            Some(r) => {
+                let (placement, size) = self.place_toolbar(r, bounds);
+                self.toolbar.set_visible(true);
+                if state.menu_open {
+                    let menu_size = measure(&self.menu);
+                    let at = docking::place_menu(placement, size, menu_size, bounds);
+                    self.layer.move_(&self.menu, at.x, at.y);
+                    self.menu_at
+                        .set(Some(Rect::new(at.x, at.y, menu_size.w, menu_size.h)));
+                    self.menu.set_visible(true);
+                } else {
+                    self.menu.set_visible(false);
+                }
+                Some(placement.side)
+            }
+            None => {
+                self.toolbar.set_visible(false);
+                self.menu.set_visible(false);
+                None
+            }
+        };
+
+        // Size pill: image pixels, with the origin while adjusting (OV-09).
         match selection {
             Some(r) => {
                 let global = r.translate(scene.monitor.logical.x, scene.monitor.logical.y);
@@ -58,8 +251,7 @@ impl Chrome {
                 };
                 self.pill.set_text(&text);
                 let size = measure(&self.pill);
-                let side = docking::place_toolbar(r, TOOLBAR_ESTIMATE, bounds).side;
-                let at = docking::place_pill(r, size, Some(side), bounds);
+                let at = docking::place_pill(r, size, side, bounds);
                 self.layer.move_(&self.pill, at.x, at.y);
                 self.pill.set_visible(!text.is_empty());
             }
@@ -74,13 +266,9 @@ impl Chrome {
                     self.caption.set_visible(false);
                     return;
                 };
-                let colour = pixels
-                    .map(|img| colour_hex(img.pixel(ix, iy)))
-                    .unwrap_or_default();
-                let text = if colour.is_empty() {
-                    format!("{ix}, {iy}")
-                } else {
-                    format!("{ix}, {iy}   {colour}")
+                let text = match pixels {
+                    Some(img) => format!("{ix}, {iy}   {}", colour_hex(img.pixel(ix, iy))),
+                    None => format!("{ix}, {iy}"),
                 };
                 self.caption.set_text(&text);
                 let size = measure(&self.caption);
@@ -94,12 +282,43 @@ impl Chrome {
         }
     }
 
+    /// Places the toolbar for a selection and returns where it went.
+    fn place_toolbar(&self, r: Rect, bounds: Rect) -> (ToolbarPlacement, Size) {
+        // Measure with labels; drop them when the toolbar would not fit (rule 5).
+        for b in &self.buttons {
+            if let Some(c) = &b.content {
+                c.set_label(b.label);
+            }
+        }
+        let mut size = measure(&self.toolbar);
+        let mut placement = docking::place_toolbar(r, size, bounds);
+        if !placement.fits {
+            for b in &self.buttons {
+                if let Some(c) = &b.content {
+                    c.set_label("");
+                }
+            }
+            size = measure(&self.toolbar);
+            placement = docking::place_toolbar(r, size, bounds);
+        }
+        self.layer
+            .move_(&self.toolbar, placement.origin.x, placement.origin.y);
+        self.placement.set(Some((placement, size)));
+        (placement, size)
+    }
+
     /// True when `p` is over a widget of the chrome that takes input.
     pub fn contains(&self, root: &gtk::Overlay, p: Point) -> bool {
         match root.pick(p.x, p.y, gtk::PickFlags::DEFAULT) {
             Some(w) => w != self.layer && w.is_ancestor(&self.layer),
             None => false,
         }
+    }
+
+    /// The first toolbar button, to focus with Tab.
+    #[allow(dead_code, reason = "Tab focuses it from task 3.5")]
+    pub fn first_button(&self) -> Option<&gtk::Button> {
+        self.buttons.first().map(|b| &b.button)
     }
 }
 

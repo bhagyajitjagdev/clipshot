@@ -3,7 +3,7 @@
 //! its chrome drawn on top.
 
 pub mod canvas;
-mod chrome;
+pub mod chrome;
 pub mod fixture;
 mod paint;
 
@@ -15,22 +15,49 @@ use adw::prelude::*;
 use clipshot_core::geometry::{GeometryError, ImageMap, Monitor, PixelRect, Point, Rect};
 use clipshot_core::pixels::Image;
 use clipshot_core::selection::{self, Button, Key, Modifiers, Outcome, Selection};
-use clipshot_core::settings::MagnifierMode;
+use clipshot_core::settings::{DefaultAction, MagnifierMode};
 use gtk::{gdk, gio, glib, graphene};
 
 use canvas::Canvas;
-use chrome::Chrome;
+use chrome::{Chrome, ChromeAction};
 use paint::Scene;
+
+/// What to do with the selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Enter: the "Default Action" preference.
+    Default,
+    Copy,
+    Save,
+    SaveAndCopy,
+    SaveAndCopyPath,
+    SaveAs,
+    Annotate,
+}
+
+impl From<selection::Action> for Action {
+    fn from(a: selection::Action) -> Self {
+        match a {
+            selection::Action::Default => Action::Default,
+            selection::Action::Copy => Action::Copy,
+            selection::Action::Save => Action::Save,
+            selection::Action::SaveAs => Action::SaveAs,
+            selection::Action::Annotate => Action::Annotate,
+        }
+    }
+}
 
 /// What the overlay reports to its owner.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// Closed without capturing.
     Cancelled,
+    /// Closed to open Preferences.
+    Preferences,
     /// Run an action on a selection: in global logical coordinates, and as
     /// the pixels of the frame to crop.
     Run {
-        action: selection::Action,
+        action: Action,
         selection: Rect,
         crop: Option<PixelRect>,
     },
@@ -46,6 +73,7 @@ pub struct Options {
     pub app: Option<gtk::Application>,
     pub magnifier: MagnifierMode,
     pub guides: bool,
+    pub default_action: DefaultAction,
 }
 
 impl Default for Options {
@@ -56,6 +84,7 @@ impl Default for Options {
             app: None,
             magnifier: MagnifierMode::Always,
             guides: true,
+            default_action: DefaultAction::Copy,
         }
     }
 }
@@ -64,6 +93,8 @@ impl Default for Options {
 struct View {
     window: gtk::Window,
     canvas: Canvas,
+    /// The toolbar was visible at the last update, for the reveal.
+    toolbar_shown: Cell<bool>,
     chrome: Chrome,
     scene: Rc<Scene>,
     state: Rc<RefCell<ViewState>>,
@@ -83,6 +114,8 @@ pub struct ViewState {
     pub shift_held: bool,
     /// G toggles the guides for this capture (OV-25).
     pub guides_on: bool,
+    /// The More menu is open.
+    pub menu_open: bool,
 }
 
 impl ViewState {
@@ -226,6 +259,11 @@ impl Overlay {
         refresh_all(&self.inner);
     }
 
+    /// Where the first monitor's toolbar and menu are, for checks.
+    pub fn first_report(&self) -> Option<chrome::Report> {
+        self.inner.views.borrow().first().map(|v| v.chrome.report())
+    }
+
     /// Waits until the frame's pixels are ready (for UI dumps).
     pub fn wait_for_pixels(&self) {
         let ctx = glib::MainContext::default();
@@ -277,6 +315,7 @@ fn build_view(
         magnifier_on: options.magnifier == MagnifierMode::Always,
         shift_held: false,
         guides_on: options.guides,
+        menu_open: false,
     };
     view_state.settle();
     let state = Rc::new(RefCell::new(view_state));
@@ -303,7 +342,16 @@ fn build_view(
     let canvas = Canvas::new(painter);
     canvas.set_cursor_from_name(Some("crosshair"));
 
-    let chrome = Chrome::new();
+    let on_action: Rc<dyn Fn(ChromeAction)> = {
+        let weak = Rc::downgrade(inner);
+        let state = Rc::clone(&state);
+        Rc::new(move |action| {
+            if let Some(inner) = weak.upgrade() {
+                chrome_action(&inner, index, &state, action);
+            }
+        })
+    };
+    let chrome = Chrome::new(options.default_action, on_action);
     let root = gtk::Overlay::new();
     root.set_child(Some(&canvas));
     root.add_overlay(&chrome.layer);
@@ -330,6 +378,7 @@ fn build_view(
     View {
         window,
         canvas,
+        toolbar_shown: Cell::new(false),
         chrome,
         scene,
         state,
@@ -358,9 +407,10 @@ fn install_input(
                 Outcome::Changed => {
                     animate_shade(&canvas, &state);
                     refresh(&inner, index);
+                    reveal_toolbar(&inner, index);
                 }
                 Outcome::Cancelled => finish(&inner, Event::Cancelled),
-                Outcome::Run(action) => run(&inner, index, action),
+                Outcome::Run(action) => run(&inner, index, action.into()),
             }
         }
     };
@@ -383,11 +433,13 @@ fn install_input(
         let handle = Rc::clone(&handle);
         drag.connect_drag_begin(move |g, x, y| {
             let mods = modifiers(g.current_event_state());
-            let out =
-                state
-                    .borrow_mut()
-                    .selection
-                    .press(Point::new(x, y), Button::Primary, mods, None);
+            let mut st = state.borrow_mut();
+            // A press anywhere outside the menu closes it.
+            st.menu_open = false;
+            let out = st
+                .selection
+                .press(Point::new(x, y), Button::Primary, mods, None);
+            drop(st);
             handle(out);
         });
     }
@@ -541,8 +593,75 @@ fn install_input(
     window.add_controller(keys);
 }
 
+/// Handles a click in the toolbar or the More menu.
+fn chrome_action(
+    inner: &Rc<Inner>,
+    index: usize,
+    state: &Rc<RefCell<ViewState>>,
+    action: ChromeAction,
+) {
+    match action {
+        ChromeAction::Copy => run(inner, index, Action::Copy),
+        ChromeAction::Save => run(inner, index, Action::Save),
+        ChromeAction::Annotate => run(inner, index, Action::Annotate),
+        ChromeAction::SaveAndCopy => run(inner, index, Action::SaveAndCopy),
+        ChromeAction::SaveAndCopyPath => run(inner, index, Action::SaveAndCopyPath),
+        ChromeAction::SaveAs => run(inner, index, Action::SaveAs),
+        ChromeAction::Cancel => finish(inner, Event::Cancelled),
+        ChromeAction::Preferences => finish(inner, Event::Preferences),
+        ChromeAction::ToggleMenu => {
+            let mut st = state.borrow_mut();
+            st.menu_open = !st.menu_open;
+            drop(st);
+            refresh(inner, index);
+        }
+        ChromeAction::FullScreen => {
+            let mut st = state.borrow_mut();
+            st.menu_open = false;
+            st.selection.key_press(Key::Char('f'), Modifiers::NONE);
+            st.settle();
+            drop(st);
+            refresh(inner, index);
+        }
+    }
+}
+
+/// Fades the toolbar in when a selection is made: opacity and a 6 px rise
+/// over 200 ms, opacity only over 100 ms with reduced motion (OV-24).
+fn reveal_toolbar(inner: &Rc<Inner>, index: usize) {
+    let views = inner.views.borrow();
+    let Some(view) = views.get(index) else {
+        return;
+    };
+    let toolbar = view.chrome.toolbar().clone();
+    let shown = view.state.borrow().selection.state() == selection::State::Selected;
+    let was = view.toolbar_shown.replace(shown);
+    if !shown || was {
+        return;
+    }
+    let reduced = crate::ui::motion::reduced(&toolbar);
+    let duration = crate::ui::motion::duration(&toolbar, 200, 100);
+    if duration == 0 {
+        toolbar.set_opacity(1.0);
+        return;
+    }
+    toolbar.set_opacity(0.0);
+    let target = {
+        let toolbar = toolbar.clone();
+        adw::CallbackAnimationTarget::new(move |t| {
+            toolbar.set_opacity(t);
+            if !reduced {
+                toolbar.set_margin_top(((1.0 - t) * 6.0).round() as i32);
+            }
+        })
+    };
+    let animation = adw::TimedAnimation::new(&toolbar, 0.0, 1.0, duration, target);
+    animation.set_easing(adw::Easing::EaseOutCubic);
+    animation.play();
+}
+
 /// Reports an action on the view's selection and closes the overlay.
-fn run(inner: &Rc<Inner>, index: usize, action: selection::Action) {
+fn run(inner: &Rc<Inner>, index: usize, action: Action) {
     let (global, crop) = {
         let views = inner.views.borrow();
         let Some(view) = views.get(index) else {

@@ -108,3 +108,32 @@
 .clipshot-well {
   background-color: var(--clipshot-well);
 }
+
+/* The More menu: an OSD card inside the overlay. */
+.clipshot-menu {
+  padding: 6px;
+  min-width: 260px;
+}
+
+.clipshot-menu button {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font-weight: normal;
+}
+
+.clipshot-menu button:hover {
+  background-color: var(--clipshot-osd-hover);
+}
+
+.clipshot-menu separator {
+  margin: 6px 0;
+  background-color: rgb(255 255 255 / 14%);
+}
+
+.clipshot-menu-hint {
+  opacity: 0.6;
+  font-size: smaller;
+}

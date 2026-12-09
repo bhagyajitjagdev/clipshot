@@ -9,11 +9,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
+use clipshot_core::docking::Side;
 use gtk::{gdk, glib, graphene};
 
 type DumpResult = Result<(i32, i32), String>;
-/// Checks a rendered surface; returns a note on success.
-type CheckFn = fn(&gdk::Texture) -> Result<String, String>;
+/// Checks a rendered overlay surface; returns a note on success.
+type OverlayCheck = Box<dyn Fn(&crate::overlay::Overlay, &gdk::Texture) -> Result<String, String>>;
 type Check = Box<dyn Fn(&gdk::Texture) -> Result<String, String>>;
 
 /// A surface to render, an optional check of the rendered pixels, and
@@ -42,7 +43,16 @@ const SURFACES: &[&str] = &[
     "overlay-ready",
     "overlay-selected",
     "overlay-magnifier",
+    "overlay-low",
+    "overlay-full",
+    "overlay-more",
 ];
+
+/// The mockup's "Near the bottom edge" preset, and the whole screen.
+const PRESET_LOW: clipshot_core::geometry::Rect =
+    clipshot_core::geometry::Rect::new(150.0, 440.0, 420.0, 262.0);
+const FULL: clipshot_core::geometry::Rect =
+    clipshot_core::geometry::Rect::new(0.0, 0.0, 1280.0, 720.0);
 
 /// The pointer for the magnifier dump: on the fixture's blue swatch.
 const MAGNIFIER_POINTER: clipshot_core::geometry::Point =
@@ -111,16 +121,46 @@ fn build(surface: &str) -> Option<Built> {
         "test" => Some(test_window().into()),
         "icons" => Some(icons_window().into()),
         "osd" => Some(osd_window().into()),
-        "overlay-ready" => overlay_surface(|_| {}, Some(check_ready)),
-        "overlay-selected" => {
-            overlay_surface(|st| select(st, PRESET_SELECTED), Some(check_selected))
-        }
+        "overlay-ready" => overlay_surface(|_| {}, Some(Box::new(|_, t| check_ready(t)))),
+        "overlay-selected" => overlay_surface(
+            |st| select(st, PRESET_SELECTED),
+            Some(Box::new(|o, t| {
+                let pixels = check_selected(t)?;
+                let toolbar = check_toolbar(o, PRESET_SELECTED, Side::Below, false)?;
+                Ok(format!("{pixels}; {toolbar}"))
+            })),
+        ),
+        "overlay-low" => overlay_surface(
+            |st| select(st, PRESET_LOW),
+            Some(Box::new(|o, _| {
+                check_toolbar(o, PRESET_LOW, Side::Above, false)
+            })),
+        ),
+        "overlay-full" => overlay_surface(
+            |st| {
+                st.selection.key_press(
+                    clipshot_core::selection::Key::Char('f'),
+                    clipshot_core::selection::Modifiers::NONE,
+                );
+                st.settle();
+            },
+            Some(Box::new(|o, _| check_toolbar(o, FULL, Side::Inside, false))),
+        ),
+        "overlay-more" => overlay_surface(
+            |st| {
+                select(st, PRESET_SELECTED);
+                st.menu_open = true;
+            },
+            Some(Box::new(|o, _| {
+                check_toolbar(o, PRESET_SELECTED, Side::Below, true)
+            })),
+        ),
         "overlay-magnifier" => overlay_surface(
             |st| {
                 st.pointer = Some(MAGNIFIER_POINTER);
                 st.settle();
             },
-            Some(check_magnifier),
+            Some(Box::new(|_, t| check_magnifier(t))),
         ),
         _ => None,
     }
@@ -149,7 +189,7 @@ fn test_window() -> gtk::Window {
 /// the frozen frame and `setup` applied to its state.
 fn overlay_surface(
     setup: impl FnOnce(&mut crate::overlay::ViewState),
-    check: Option<CheckFn>,
+    check: Option<OverlayCheck>,
 ) -> Option<Built> {
     let frame = crate::overlay::fixture::frame()?;
     let monitors = crate::platform::monitors::current_with_gdk();
@@ -159,9 +199,13 @@ fn overlay_surface(
     overlay.wait_for_pixels();
     overlay.with_first_state(setup);
     let window = overlay.first_window()?;
+    let check = check.map(|c| {
+        let overlay = overlay.clone();
+        Box::new(move |t: &gdk::Texture| c(&overlay, t)) as Check
+    });
     Some(Built {
         window,
-        check: check.map(|c| Box::new(c) as Check),
+        check,
         _keep: Some(Box::new(overlay)),
     })
 }
@@ -299,6 +343,67 @@ fn check_selected(rendered: &gdk::Texture) -> Result<String, String> {
     } else {
         Err(problems.join("; "))
     }
+}
+
+/// 3.4: the toolbar sits where the docking rules put it for its real size,
+/// on the mockup preset's side, with the buttons in the fixed order; with
+/// `menu`, the More menu is open where the rules put it.
+fn check_toolbar(
+    overlay: &crate::overlay::Overlay,
+    selection: clipshot_core::geometry::Rect,
+    side: Side,
+    menu: bool,
+) -> Result<String, String> {
+    use clipshot_core::docking;
+    use clipshot_core::geometry::{Rect, Size};
+    let report = overlay.first_report().ok_or("no overlay view")?;
+    let bounds = Rect::new(0.0, 0.0, 1280.0, 720.0);
+    let (bar, got_side) = report.toolbar.ok_or("toolbar not shown")?;
+    if got_side != side {
+        return Err(format!(
+            "toolbar is {got_side:?}, the mockup preset has it {side:?}"
+        ));
+    }
+    let size = Size::new(bar.w, bar.h);
+    let want = docking::place_toolbar(selection, size, bounds);
+    if (want.origin.x - bar.x).abs() > 0.5 || (want.origin.y - bar.y).abs() > 0.5 {
+        return Err(format!(
+            "toolbar at ({}, {}), rules say ({}, {})",
+            bar.x, bar.y, want.origin.x, want.origin.y
+        ));
+    }
+    if !bounds.contains_rect(&bar) {
+        return Err(format!("toolbar {bar:?} leaves the screen"));
+    }
+    const ORDER: [&str; 5] = ["Copy", "Save", "Annotate", "More", "Cancel"];
+    if report.buttons != ORDER {
+        return Err(format!("buttons are {:?}", report.buttons));
+    }
+    let mut note = format!(
+        "toolbar {side:?} at ({}, {}) size {}x{}, buttons {}",
+        bar.x,
+        bar.y,
+        bar.w,
+        bar.h,
+        ORDER.join(", ")
+    );
+    match (menu, report.menu) {
+        (true, Some(m)) => {
+            let want = docking::place_menu(want, size, Size::new(m.w, m.h), bounds);
+            if (want.x - m.x).abs() > 0.5 || (want.y - m.y).abs() > 0.5 || !bounds.contains_rect(&m)
+            {
+                return Err(format!(
+                    "menu at ({}, {}), rules say ({}, {})",
+                    m.x, m.y, want.x, want.y
+                ));
+            }
+            note.push_str(&format!("; menu at ({}, {})", m.x, m.y));
+        }
+        (true, None) => return Err("menu not shown".into()),
+        (false, Some(_)) => return Err("menu shown but not opened".into()),
+        (false, None) => {}
+    }
+    Ok(note)
 }
 
 /// 3.3: the magnifier's centre pixel shows the fixture pixel under the

@@ -256,6 +256,7 @@ fn open_overlay(shared: &Rc<Shared>, frame: Rc<Frame>, full_screen: bool) {
         app: Some(app.clone().upcast()),
         magnifier: shared.settings.magnifier(),
         guides: shared.settings.crosshair_guides(),
+        default_action: shared.settings.default_action(),
     };
     let on_event = {
         let shared = Rc::downgrade(shared);
@@ -290,6 +291,11 @@ fn overlay_finished(shared: &Rc<Shared>, frame: Rc<Frame>, event: crate::overlay
     });
     match event {
         crate::overlay::Event::Cancelled => log::info!("capture cancelled"),
+        crate::overlay::Event::Preferences => {
+            if let Some(app) = shared.app() {
+                app.activate_action(action::PREFERENCES, None);
+            }
+        }
         crate::overlay::Event::Run { action, crop, .. } => {
             shared.last_frame.replace(Some(Rc::clone(&frame)));
             log::info!("overlay action {action:?} on {crop:?}: actions arrive in task 3.6");
