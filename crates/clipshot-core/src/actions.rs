@@ -212,6 +212,14 @@ pub const ACTIONS: &[ActionSpec] = &[
     ),
     a(
         Overlay,
+        "copy-text",
+        "Copy Text from Image",
+        "Copy Text from Image",
+        NoKey,
+        None,
+    ),
+    a(
+        Overlay,
         "full-screen",
         "Capture Full Screen Instead",
         "Capture Full Screen Instead (F)",

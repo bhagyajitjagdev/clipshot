@@ -128,6 +128,10 @@ pub fn run_overlay(
         });
         return;
     }
+    if action == Action::CopyText {
+        copy_text(shared, image);
+        return;
+    }
     let also = match action {
         Action::Save => settings.also_copy(),
         Action::SaveAndCopy => AlsoCopy::Image,
@@ -257,6 +261,42 @@ async fn save_as(
     if let Some(path) = chosen {
         finish_save(shared, image, path, Ok(false)).await;
     }
+}
+
+/// Recognises the selection's text and copies it (W-09). It takes a
+/// moment and the overlay closes meanwhile, so the copy is made without a
+/// window (L06).
+fn copy_text(shared: &Rc<Shared>, image: gtk::gdk::Texture) {
+    let shared = Rc::clone(shared);
+    glib::spawn_future_local(async move {
+        let result = crate::platform::ocr::recognise(image).await;
+        let Some(app) = shared.app() else {
+            return;
+        };
+        match result {
+            Ok(text) if text.is_empty() => notify::failed(
+                &app,
+                "No Text Found",
+                "Tesseract found no text in the selection.",
+            ),
+            Ok(text) => match clipboard::writer(None).set_text(text.clone()).await {
+                Ok(()) => {
+                    log::info!(
+                        "copied {} characters of recognised text",
+                        text.chars().count()
+                    );
+                    if shared.settings().show_notifications() {
+                        notify::text_copied(&app, &text);
+                    }
+                }
+                Err(e) => notify::failed(&app, "Text Not Copied", e.sentence()),
+            },
+            Err(sentence) => {
+                log::info!("text recognition: {sentence}");
+                notify::failed(&app, "Text Not Copied", &sentence);
+            }
+        }
+    });
 }
 
 fn report_copy_failure(shared: &Rc<Shared>, e: &clipboard::ClipboardError) {

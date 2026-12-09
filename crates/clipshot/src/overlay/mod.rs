@@ -35,6 +35,8 @@ pub enum Action {
     Annotate,
     /// A user's preset, by its place in the list (W-05).
     Preset(usize),
+    /// Copy the text recognised in the selection (W-09).
+    CopyText,
 }
 
 impl From<selection::Action> for Action {
@@ -370,6 +372,7 @@ fn schedule_script(inner: &Rc<Inner>, script: &str) {
     let action = match action {
         "copy" => Action::Copy,
         "annotate" => Action::Annotate,
+        "copy-text" => Action::CopyText,
         "save" => Action::Save,
         "save-and-copy" => Action::SaveAndCopy,
         "save-and-copy-path" => Action::SaveAndCopyPath,
@@ -901,6 +904,7 @@ fn chrome_action(
         ChromeAction::SaveAndCopyPath => run(inner, index, Action::SaveAndCopyPath),
         ChromeAction::SaveAs => run(inner, index, Action::SaveAs),
         ChromeAction::Preset(i) => run(inner, index, Action::Preset(i)),
+        ChromeAction::CopyText => run(inner, index, Action::CopyText),
         ChromeAction::Cancel => finish(inner, Event::Cancelled),
         ChromeAction::Preferences => finish(inner, Event::Preferences),
         ChromeAction::ToggleMenu => {

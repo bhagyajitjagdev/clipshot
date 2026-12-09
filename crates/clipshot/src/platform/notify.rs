@@ -82,6 +82,19 @@ pub fn saved(app: &adw::Application, path: &Path, also_copied: bool, thumb: Opti
     send(app, &n);
 }
 
+/// "Text Copied", with the start of the text (W-09).
+pub fn text_copied(app: &adw::Application, text: &str) {
+    let n = gio::Notification::new("Text Copied");
+    let first: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let body = if first.chars().count() > 100 {
+        format!("{}…", first.chars().take(100).collect::<String>())
+    } else {
+        first
+    };
+    n.set_body(Some(&body));
+    send(app, &n);
+}
+
 /// "Screenshot Copied": click opens the editor; buttons Save and Annotate.
 pub fn copied(app: &adw::Application, thumb: Option<&glib::Bytes>) {
     let n = gio::Notification::new("Screenshot Copied");

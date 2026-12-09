@@ -31,6 +31,8 @@ pub enum ChromeAction {
     Preferences,
     /// A user's preset, by its place in the list (W-05).
     Preset(usize),
+    /// Text recognition on the selection (W-09).
+    CopyText,
 }
 
 /// Toolbar buttons in the order they always appear (rule 5); the bool says
@@ -43,12 +45,13 @@ const TOOLBAR: [(&str, ChromeAction, bool); 5] = [
     ("cancel", ChromeAction::Cancel, false),
 ];
 
-/// More menu items that exist in this version; `None` is a separator.
-/// Presets (7.2) and text recognition (7.3) join it later.
-const MENU: [Option<(&str, ChromeAction)>; 6] = [
+/// More menu items; `None` is a separator. The user's presets go after
+/// the first separator (W-05).
+const MENU: [Option<(&str, ChromeAction)>; 7] = [
     Some(("save-and-copy", ChromeAction::SaveAndCopy)),
     Some(("save-and-copy-path", ChromeAction::SaveAndCopyPath)),
     Some(("save-as", ChromeAction::SaveAs)),
+    Some(("copy-text", ChromeAction::CopyText)),
     None,
     Some(("full-screen", ChromeAction::FullScreen)),
     Some(("preferences", ChromeAction::Preferences)),
@@ -215,6 +218,12 @@ impl Chrome {
                 && let Some(text) = actions::key_label(keys[0])
             {
                 let hint = gtk::Label::new(Some(&text));
+                hint.add_css_class("clipshot-menu-hint");
+                row.append(&hint);
+            }
+            // Text recognition says what it needs when it is missing (W-09).
+            if action == ChromeAction::CopyText && !crate::platform::ocr::available() {
+                let hint = gtk::Label::new(Some("Needs Tesseract"));
                 hint.add_css_class("clipshot-menu-hint");
                 row.append(&hint);
             }
