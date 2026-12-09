@@ -91,6 +91,10 @@ pub fn paint(s: &gtk::Snapshot, scene: &Scene, state: &ViewState, w: f32, h: f32
         }
     }
     if let Some(r) = selection {
+        if state.flash > 0.0 {
+            let white = gdk::RGBA::new(1.0, 1.0, 1.0, 0.2 * state.flash as f32);
+            s.append_color(&white, &rect(r));
+        }
         paint_selection(s, r);
     }
     if let Some(p) = state.pointer.filter(|_| state.guides_visible()) {

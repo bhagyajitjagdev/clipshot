@@ -296,9 +296,26 @@ fn overlay_finished(shared: &Rc<Shared>, frame: Rc<Frame>, event: crate::overlay
                 app.activate_action(action::PREFERENCES, None);
             }
         }
-        crate::overlay::Event::Run { action, crop, .. } => {
+        crate::overlay::Event::Run {
+            action,
+            image,
+            window,
+            ..
+        } => {
             shared.last_frame.replace(Some(Rc::clone(&frame)));
-            log::info!("overlay action {action:?} on {crop:?}: actions arrive in task 3.6");
+            match image {
+                Some(image) => flow::run_overlay(shared, action, image, &window),
+                None => {
+                    log::warn!("the selection is outside the capture");
+                    if let Some(app) = shared.app() {
+                        notify::failed(
+                            &app,
+                            "Screenshot Failed",
+                            "The selection is outside the screen.",
+                        );
+                    }
+                }
+            }
         }
     }
 }

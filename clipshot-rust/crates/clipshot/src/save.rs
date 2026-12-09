@@ -118,6 +118,52 @@ pub fn now() -> Timestamp {
     }
 }
 
+/// Works out the file a capture of `width` x `height` will be saved as,
+/// at once, so its path can be copied before the file is written.
+pub fn plan(options: &Options, width: u32, height: u32) -> Result<PathBuf, SaveError> {
+    let inputs = NameInputs {
+        time: now(),
+        counter: options.counter,
+        random: glib::random_int(),
+        width,
+        height,
+    };
+    let name = naming::expand(&options.pattern, &inputs).map_err(SaveError::BadPattern)?;
+    let policy = match options.if_exists {
+        IfExists::Ask => IfExists::AddNumber,
+        p => p,
+    };
+    Ok(
+        match naming::destination(&options.dir, &name, ImageFormat::Png, policy, |p| {
+            p.exists()
+        }) {
+            Destination::Write(p) | Destination::Ask(p) => p,
+        },
+    )
+}
+
+/// Encodes `texture` and writes it to `path`, off the main loop.
+pub async fn save_to(texture: gdk::Texture, path: PathBuf) -> Result<Saved, SaveError> {
+    gio::spawn_blocking(move || {
+        let (w, h) = (texture.width() as u32, texture.height() as u32);
+        let png = texture.save_to_png_bytes();
+        let dir = path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(default_folder);
+        std::fs::create_dir_all(&dir).map_err(|e| SaveError::Folder(dir.clone(), e))?;
+        write_file(&path, &png)?;
+        Ok(Saved {
+            path,
+            png,
+            width: w,
+            height: h,
+        })
+    })
+    .await
+    .map_err(|_| SaveError::Encode("saving crashed".into()))?
+}
+
 /// Crops (if asked) and encodes a PNG, off the main loop.
 pub async fn encode(
     texture: gdk::Texture,
@@ -220,16 +266,23 @@ fn write_blocking(
     let path = match naming::destination(dir, name, ImageFormat::Png, policy, |p| p.exists()) {
         Destination::Write(p) | Destination::Ask(p) => p,
     };
-    let temp = dir.join(format!(".{}.part", file_name(&path)));
+    write_file(&path, png)?;
+    Ok(path)
+}
+
+/// Writes through a temporary file in the same folder and renames it.
+fn write_file(path: &Path, png: &[u8]) -> Result<(), SaveError> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let temp = dir.join(format!(".{}.part", file_name(path)));
     let result = (|| {
         let mut file = std::fs::File::create(&temp)?;
         file.write_all(png)?;
         file.sync_all()?;
-        std::fs::rename(&temp, &path)
+        std::fs::rename(&temp, path)
     })();
     if let Err(e) = result {
         let _ = std::fs::remove_file(&temp);
-        return Err(SaveError::Write(path, e));
+        return Err(SaveError::Write(path.to_path_buf(), e));
     }
-    Ok(path)
+    Ok(())
 }

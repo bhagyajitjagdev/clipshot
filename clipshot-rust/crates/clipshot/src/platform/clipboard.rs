@@ -37,6 +37,11 @@ impl ClipboardError {
 }
 
 pub trait ClipboardWriter {
+    /// An image, encoded to PNG only when something reads the clipboard.
+    fn set_texture(
+        &self,
+        texture: gdk::Texture,
+    ) -> LocalBoxFuture<'static, Result<(), ClipboardError>>;
     fn set_png(&self, png: glib::Bytes) -> LocalBoxFuture<'static, Result<(), ClipboardError>>;
     #[allow(
         dead_code,
@@ -63,6 +68,17 @@ pub struct GdkWriter {
 }
 
 impl ClipboardWriter for GdkWriter {
+    fn set_texture(
+        &self,
+        texture: gdk::Texture,
+    ) -> LocalBoxFuture<'static, Result<(), ClipboardError>> {
+        // GDK offers the texture as image formats only (PNG first) and
+        // encodes when GNOME's clipboard keeper asks, so the copy is set at
+        // once, inside the input handler (0.8).
+        self.clipboard.set_texture(&texture);
+        futures_util::future::ready(Ok(())).boxed_local()
+    }
+
     fn set_png(&self, png: glib::Bytes) -> LocalBoxFuture<'static, Result<(), ClipboardError>> {
         let provider = gdk::ContentProvider::for_bytes("image/png", &png);
         let result = self
@@ -119,6 +135,19 @@ impl WlCopy {
 }
 
 impl ClipboardWriter for WlCopy {
+    fn set_texture(
+        &self,
+        texture: gdk::Texture,
+    ) -> LocalBoxFuture<'static, Result<(), ClipboardError>> {
+        async move {
+            let png = gio::spawn_blocking(move || texture.save_to_png_bytes())
+                .await
+                .map_err(|_| ClipboardError::Failed("encoding crashed".into()))?;
+            Self::run(&["wl-copy", "--type", "image/png"], png).await
+        }
+        .boxed_local()
+    }
+
     fn set_png(&self, png: glib::Bytes) -> LocalBoxFuture<'static, Result<(), ClipboardError>> {
         Self::run(&["wl-copy", "--type", "image/png"], png)
     }

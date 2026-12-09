@@ -48,18 +48,22 @@ impl From<selection::Action> for Action {
 }
 
 /// What the overlay reports to its owner.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum Event {
     /// Closed without capturing.
     Cancelled,
     /// Closed to open Preferences.
     Preferences,
-    /// Run an action on a selection: in global logical coordinates, and as
-    /// the pixels of the frame to crop.
+    /// Run an action on a selection (global logical coordinates).
     Run {
         action: Action,
+        #[allow(dead_code, reason = "remembered for the ghost outline in task 3.9")]
         selection: Rect,
-        crop: Option<PixelRect>,
+        /// The selected pixels.
+        image: Option<gdk::Texture>,
+        /// The overlay window, still open and focused while this event is
+        /// handled, so the clipboard can be set from it (0.8).
+        window: gtk::Window,
     },
 }
 
@@ -116,6 +120,8 @@ pub struct ViewState {
     pub guides_on: bool,
     /// The More menu is open.
     pub menu_open: bool,
+    /// Strength of the confirmation flash over the selection, 1 to 0 (OV-26).
+    pub flash: f64,
 }
 
 impl ViewState {
@@ -166,6 +172,8 @@ struct Inner {
     views: RefCell<Vec<View>>,
     on_event: Box<dyn Fn(Event)>,
     closed: Cell<bool>,
+    /// An action is flashing; input is ignored until the overlay closes.
+    finishing: Cell<bool>,
 }
 
 /// An open overlay. Dropping it does not close it; call [`Overlay::close`]
@@ -193,6 +201,7 @@ impl Overlay {
             views: RefCell::new(Vec::new()),
             on_event: Box::new(on_event),
             closed: Cell::new(false),
+            finishing: Cell::new(false),
         });
         for (index, (gdk_monitor, monitor)) in monitors.into_iter().enumerate() {
             let view = build_view(&inner, index, gdk_monitor, monitor, &options);
@@ -226,6 +235,9 @@ impl Overlay {
                     refresh_all(&inner);
                 }
             });
+        }
+        if let Ok(script) = std::env::var("CLIPSHOT_OVERLAY_SCRIPT") {
+            schedule_script(&inner, &script);
         }
         if let Some(token) = &options.activation_token
             && let Some(first) = inner.views.borrow().first()
@@ -274,21 +286,71 @@ impl Overlay {
     }
 }
 
+/// Test hook: `CLIPSHOT_OVERLAY_SCRIPT="x,y,w,h:action"` draws that
+/// selection on the first monitor half a second after opening and runs the
+/// action (copy, save, save-and-copy, save-and-copy-path, default), so the
+/// steps after a selection can be checked without a person.
+fn schedule_script(inner: &Rc<Inner>, script: &str) {
+    let Some((rect, action)) = script.split_once(':') else {
+        log::warn!("CLIPSHOT_OVERLAY_SCRIPT should be x,y,w,h:action");
+        return;
+    };
+    let n: Vec<f64> = rect
+        .split(',')
+        .filter_map(|v| v.trim().parse().ok())
+        .collect();
+    let action = match action {
+        "copy" => Action::Copy,
+        "save" => Action::Save,
+        "save-and-copy" => Action::SaveAndCopy,
+        "save-and-copy-path" => Action::SaveAndCopyPath,
+        "default" => Action::Default,
+        other => {
+            log::warn!("CLIPSHOT_OVERLAY_SCRIPT: unknown action {other}");
+            return;
+        }
+    };
+    let [x, y, w, h] = n[..] else {
+        log::warn!("CLIPSHOT_OVERLAY_SCRIPT: bad rectangle {rect}");
+        return;
+    };
+    let weak = Rc::downgrade(inner);
+    glib::timeout_add_local_once(Duration::from_millis(500), move || {
+        let Some(inner) = weak.upgrade() else {
+            return;
+        };
+        if let Some(view) = inner.views.borrow().first() {
+            let mut st = view.state.borrow_mut();
+            let sel = &mut st.selection;
+            sel.press(Point::new(x, y), Button::Primary, Modifiers::NONE, None);
+            sel.motion(Point::new(x + w, y + h), Modifiers::NONE);
+            sel.release(Point::new(x + w, y + h), Modifiers::NONE);
+            st.settle();
+        }
+        refresh(&inner, 0);
+        run(&inner, 0, action);
+    });
+}
+
 /// Redraws every view and moves its chrome.
 fn refresh_all(inner: &Rc<Inner>) {
-    let pixels = inner.pixels.borrow();
-    for view in inner.views.borrow().iter() {
-        view.chrome
-            .update(&view.scene, &view.state.borrow(), pixels.as_ref());
-        view.canvas.queue_draw();
+    let count = inner.views.try_borrow().map(|v| v.len()).unwrap_or(0);
+    for index in 0..count {
+        refresh(inner, index);
     }
 }
 
 fn refresh(inner: &Rc<Inner>, index: usize) {
-    let pixels = inner.pixels.borrow();
-    if let Some(view) = inner.views.borrow().get(index) {
-        view.chrome
-            .update(&view.scene, &view.state.borrow(), pixels.as_ref());
+    if inner.closed.get() {
+        return;
+    }
+    let (Ok(pixels), Ok(views)) = (inner.pixels.try_borrow(), inner.views.try_borrow()) else {
+        return;
+    };
+    if let Some(view) = views.get(index)
+        && let Ok(state) = view.state.try_borrow()
+    {
+        view.chrome.update(&view.scene, &state, pixels.as_ref());
         view.canvas.queue_draw();
     }
 }
@@ -316,6 +378,7 @@ fn build_view(
         shift_held: false,
         guides_on: options.guides,
         menu_open: false,
+        flash: 0.0,
     };
     view_state.settle();
     let state = Rc::new(RefCell::new(view_state));
@@ -336,7 +399,9 @@ fn build_view(
         let scene = Rc::clone(&scene);
         let state = Rc::clone(&state);
         Box::new(move |s: &gtk::Snapshot, w: f32, h: f32| {
-            paint::paint(s, &scene, &state.borrow(), w, h);
+            if let Ok(state) = state.try_borrow() {
+                paint::paint(s, &scene, &state, w, h);
+            }
         })
     };
     let canvas = Canvas::new(painter);
@@ -402,6 +467,10 @@ fn install_input(
             let Some(inner) = weak.upgrade() else {
                 return;
             };
+            // While an action flashes, the overlay is about to close.
+            if inner.finishing.get() {
+                return;
+            }
             match outcome {
                 Outcome::Ignored => {}
                 Outcome::Changed => {
@@ -510,12 +579,15 @@ fn install_input(
                 .and_then(|inner| {
                     inner
                         .views
-                        .borrow()
+                        .try_borrow()
+                        .ok()?
                         .get(index)
                         .map(|v| v.chrome.contains(&root, p))
                 })
                 .unwrap_or(false);
-            let mut st = state.borrow_mut();
+            let Ok(mut st) = state.try_borrow_mut() else {
+                return;
+            };
             st.pointer = Some(p);
             st.over_chrome = over;
             st.shift_held = c
@@ -531,7 +603,9 @@ fn install_input(
         let state = Rc::clone(state);
         let redraw = Rc::clone(&redraw);
         motion.connect_leave(move |_| {
-            state.borrow_mut().pointer = None;
+            if let Ok(mut st) = state.try_borrow_mut() {
+                st.pointer = None;
+            }
             redraw();
         });
     }
@@ -679,28 +753,75 @@ fn reveal_toolbar(inner: &Rc<Inner>, index: usize) {
     animation.play();
 }
 
-/// Reports an action on the view's selection and closes the overlay.
+/// Flashes the selection, then reports the action with the selected
+/// pixels and closes the overlay (OV-26).
 fn run(inner: &Rc<Inner>, index: usize, action: Action) {
-    let (global, crop) = {
+    if inner.finishing.replace(true) {
+        return;
+    }
+    let (global, crop, window, canvas, state) = {
         let views = inner.views.borrow();
         let Some(view) = views.get(index) else {
             return;
         };
         let Some(r) = view.state.borrow().selection.rect() else {
+            inner.finishing.set(false);
             return;
         };
         let m = &view.scene.monitor.logical;
         let global = r.translate(m.x, m.y);
-        (global, inner.map.crop(global))
+        (
+            global,
+            inner.map.crop(global),
+            view.window.clone(),
+            view.canvas.clone(),
+            Rc::clone(&view.state),
+        )
     };
-    finish(
-        inner,
-        Event::Run {
-            action,
-            selection: global,
-            crop,
-        },
-    );
+    let image = crop.and_then(|c| selected_pixels(inner, c));
+    let event = Event::Run {
+        action,
+        selection: global,
+        image,
+        window,
+    };
+    let duration = crate::ui::motion::duration(&canvas, 120, 0);
+    if duration == 0 {
+        finish(inner, event);
+        return;
+    }
+    state.borrow_mut().flash = 1.0;
+    let target = {
+        let state = Rc::clone(&state);
+        let canvas = canvas.clone();
+        adw::CallbackAnimationTarget::new(move |v| {
+            state.borrow_mut().flash = v;
+            canvas.queue_draw();
+        })
+    };
+    let animation = adw::TimedAnimation::new(&canvas, 1.0, 0.0, duration, target);
+    let weak = Rc::downgrade(inner);
+    let event = RefCell::new(Some(event));
+    animation.connect_done(move |_| {
+        if let (Some(inner), Some(event)) = (weak.upgrade(), event.take()) {
+            finish(&inner, event);
+        }
+    });
+    animation.play();
+}
+
+/// The pixels of `crop` as a texture of their own.
+fn selected_pixels(inner: &Rc<Inner>, crop: PixelRect) -> Option<gdk::Texture> {
+    if inner.pixels.borrow().is_none() {
+        // The background download has not finished; do it now.
+        let image = crate::save::download(&inner.frame).ok()?;
+        inner.pixels.replace(Some(image));
+    }
+    let pixels = inner.pixels.borrow();
+    let part = pixels.as_ref()?.crop(crop)?;
+    let (w, h, stride) = (part.width() as i32, part.height() as i32, part.stride());
+    let bytes = glib::Bytes::from_owned(part.into_data());
+    Some(gdk::MemoryTexture::new(w, h, gdk::MemoryFormat::R8g8b8a8, &bytes, stride).upcast())
 }
 
 /// Cross-fades the shade towards its target over 150 ms (instant with
@@ -753,17 +874,21 @@ fn key(keyval: gdk::Key) -> Option<Key> {
     })
 }
 
+/// Reports the event while the windows are still open, then closes them.
 fn finish(inner: &Rc<Inner>, event: Event) {
-    if inner.closed.replace(true) {
+    if inner.closed.get() {
         return;
     }
-    close_windows(inner);
     (inner.on_event)(event);
+    close_windows(inner);
 }
 
 fn close_windows(inner: &Rc<Inner>) {
     inner.closed.set(true);
-    for view in inner.views.borrow_mut().drain(..) {
+    // Take the views out first: destroying a window emits pointer and focus
+    // signals whose handlers look the views up again.
+    let views = std::mem::take(&mut *inner.views.borrow_mut());
+    for view in views {
         view.window.destroy();
     }
 }
