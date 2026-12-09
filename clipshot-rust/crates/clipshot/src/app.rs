@@ -13,7 +13,7 @@ use gtk::{gio, glib};
 use crate::platform::capture::{self, Capturer, Frame};
 use crate::platform::notify;
 use crate::settings::Settings;
-use crate::{cli, config, flow};
+use crate::{cli, config, flow, platform};
 
 /// Application actions, reachable as `app.<name>` and through
 /// `gapplication action <id> <name>`.
@@ -49,6 +49,9 @@ pub struct Shared {
     settings: Settings,
     /// The latest capture, kept for the notification's buttons.
     last_frame: RefCell<Option<Rc<Frame>>>,
+    /// Activation token from the last shortcut press; the window opened in
+    /// response presents with it to get focus (taken by the overlay).
+    activation_token: RefCell<Option<String>>,
 }
 
 impl Shared {
@@ -58,6 +61,16 @@ impl Shared {
 
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+
+    pub fn set_activation_token(&self, token: Option<String>) {
+        self.activation_token.replace(token);
+    }
+
+    /// The token for the window about to open, used once.
+    #[allow(dead_code, reason = "the overlay presents with it from task 3.1")]
+    pub fn take_activation_token(&self) -> Option<String> {
+        self.activation_token.take()
     }
 }
 
@@ -88,8 +101,10 @@ fn startup(app: &adw::Application) {
         capturer: capture::capturer(),
         settings: Settings::new(),
         last_frame: RefCell::new(None),
+        activation_token: RefCell::new(None),
     });
     shared.settings.import_old_config_once();
+    platform::shortcuts::start(&shared);
     install_actions(app, &shared);
 }
 

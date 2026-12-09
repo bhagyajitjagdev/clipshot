@@ -8,3 +8,4 @@ pub mod clipboard;
 pub mod monitors;
 pub mod notify;
 pub mod portal;
+pub mod shortcuts;
