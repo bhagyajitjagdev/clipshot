@@ -35,7 +35,18 @@ impl From<gtk::Window> for Built {
 }
 
 /// Every surface that can be dumped, in the order `all` writes them.
-const SURFACES: &[&str] = &["test", "icons", "osd", "overlay-ready", "overlay-selected"];
+const SURFACES: &[&str] = &[
+    "test",
+    "icons",
+    "osd",
+    "overlay-ready",
+    "overlay-selected",
+    "overlay-magnifier",
+];
+
+/// The pointer for the magnifier dump: on the fixture's blue swatch.
+const MAGNIFIER_POINTER: clipshot_core::geometry::Point =
+    clipshot_core::geometry::Point::new(1120.0, 575.0);
 
 /// The mockup's "Selected" preset.
 const PRESET_SELECTED: clipshot_core::geometry::Rect =
@@ -104,6 +115,13 @@ fn build(surface: &str) -> Option<Built> {
         "overlay-selected" => {
             overlay_surface(|st| select(st, PRESET_SELECTED), Some(check_selected))
         }
+        "overlay-magnifier" => overlay_surface(
+            |st| {
+                st.pointer = Some(MAGNIFIER_POINTER);
+                st.settle();
+            },
+            Some(check_magnifier),
+        ),
         _ => None,
     }
 }
@@ -138,6 +156,7 @@ fn overlay_surface(
     let overlay =
         crate::overlay::Overlay::new(frame, monitors, crate::overlay::Options::default(), |_| {})
             .ok()?;
+    overlay.wait_for_pixels();
     overlay.with_first_state(setup);
     let window = overlay.first_window()?;
     Some(Built {
@@ -279,6 +298,39 @@ fn check_selected(rendered: &gdk::Texture) -> Result<String, String> {
         Ok("border 2+1 px, four 12 px handles, four 16x6 grips, 50% shade outside".into())
     } else {
         Err(problems.join("; "))
+    }
+}
+
+/// 3.3: the magnifier's centre pixel shows the fixture pixel under the
+/// pointer, magnified 8x.
+fn check_magnifier(rendered: &gdk::Texture) -> Result<String, String> {
+    use clipshot_core::geometry::{Rect, Size};
+    let fixture = crate::overlay::fixture::frame().ok_or("no fixture")?;
+    let (got, gs) = pixels(rendered);
+    let (want, ws) = pixels(&fixture);
+    let p = MAGNIFIER_POINTER;
+    let bounds = Rect::new(0.0, 0.0, 1280.0, 720.0);
+    let o = clipshot_core::docking::place_loupe(p, Size::new(124.0, 160.0), bounds);
+    // 2 px border, seven 8 px cells, then the middle of the centre cell.
+    let (cx, cy) = (o.x as usize + 2 + 56 + 4, o.y as usize + 2 + 56 + 4);
+    let at = |buf: &[u8], stride: usize, x: usize, y: usize| {
+        let i = y * stride + x * 4;
+        [buf[i], buf[i + 1], buf[i + 2]]
+    };
+    let expected = at(&want, ws, p.x as usize, p.y as usize);
+    let shown = at(&got, gs, cx, cy);
+    // The cell is 8 px wide: its inner 6 x 6 pixels are all the same colour.
+    let uniform =
+        (cx - 2..cx + 3).all(|x| (cy - 2..cy + 3).all(|y| at(&got, gs, x, y) == expected));
+    if shown == expected && uniform {
+        Ok(format!(
+            "centre cell at ({cx}, {cy}) is #{:02X}{:02X}{:02X}, the fixture pixel under the pointer",
+            expected[0], expected[1], expected[2]
+        ))
+    } else {
+        Err(format!(
+            "centre cell shows {shown:?}, expected {expected:?} (uniform: {uniform})"
+        ))
     }
 }
 
@@ -434,7 +486,9 @@ fn dump_one(surface: &str, path: &Path) -> DumpResult {
                 main_loop.quit();
                 return;
             };
-            // Render after the first painted frame, once layout is final.
+            // Render after the second painted frame, once chrome placed on
+            // map has been laid out.
+            let frames = Rc::new(std::cell::Cell::new(0u32));
             let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
             let id = clock.connect_after_paint({
                 let window = window.clone();
@@ -443,7 +497,13 @@ fn dump_one(surface: &str, path: &Path) -> DumpResult {
                 let path = path.clone();
                 let handler = handler.clone();
                 let check = check.clone();
+                let frames = frames.clone();
                 move |clock| {
+                    frames.set(frames.get() + 1);
+                    if frames.get() < 2 {
+                        clock.request_phase(gtk::gdk::FrameClockPhase::PAINT);
+                        return;
+                    }
                     if let Some(id) = handler.take() {
                         clock.disconnect(id);
                     }

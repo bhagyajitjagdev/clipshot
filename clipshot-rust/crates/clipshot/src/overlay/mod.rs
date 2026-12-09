@@ -3,7 +3,9 @@
 //! its chrome drawn on top.
 
 pub mod canvas;
+mod chrome;
 pub mod fixture;
+mod paint;
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -11,10 +13,14 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use clipshot_core::geometry::{GeometryError, ImageMap, Monitor, PixelRect, Point, Rect};
+use clipshot_core::pixels::Image;
 use clipshot_core::selection::{self, Button, Key, Modifiers, Outcome, Selection};
-use gtk::{gdk, glib, graphene, gsk};
+use clipshot_core::settings::MagnifierMode;
+use gtk::{gdk, gio, glib, graphene};
 
 use canvas::Canvas;
+use chrome::Chrome;
+use paint::Scene;
 
 /// What the overlay reports to its owner.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,7 +36,7 @@ pub enum Event {
     },
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Options {
     /// The activation token of the shortcut press, so the overlay gets focus.
     pub activation_token: Option<String>,
@@ -38,13 +44,28 @@ pub struct Options {
     pub full_screen: bool,
     /// The application the windows belong to.
     pub app: Option<gtk::Application>,
+    pub magnifier: MagnifierMode,
+    pub guides: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            activation_token: None,
+            full_screen: false,
+            app: None,
+            magnifier: MagnifierMode::Always,
+            guides: true,
+        }
+    }
 }
 
 /// What one monitor's window shows.
 struct View {
-    monitor: Monitor,
     window: gtk::Window,
     canvas: Canvas,
+    chrome: Chrome,
+    scene: Rc<Scene>,
     state: Rc<RefCell<ViewState>>,
 }
 
@@ -54,9 +75,40 @@ pub struct ViewState {
     /// 0 shows the Ready shade, 1 the shade outside a selection; animated
     /// between the two (OV-03).
     pub shade: f64,
+    /// The pointer is over a toolbar, menu or hint bar.
+    pub over_chrome: bool,
+    pub magnifier_mode: MagnifierMode,
+    /// Z toggles the magnifier for this capture (OV-25).
+    pub magnifier_on: bool,
+    pub shift_held: bool,
+    /// G toggles the guides for this capture (OV-25).
+    pub guides_on: bool,
 }
 
 impl ViewState {
+    /// Guides show while aiming: Ready and Drawing only (OV-18).
+    pub fn guides_visible(&self) -> bool {
+        self.guides_on
+            && !self.over_chrome
+            && matches!(
+                self.selection.state(),
+                selection::State::Ready | selection::State::Drawing
+            )
+    }
+
+    /// The magnifier shows while aiming and while a handle is dragged,
+    /// following the preference and the Z toggle (OV-19).
+    pub fn loupe_visible(&self) -> bool {
+        let wanted =
+            self.magnifier_on || (self.magnifier_mode == MagnifierMode::Shift && self.shift_held);
+        let phase = match self.selection.state() {
+            selection::State::Ready | selection::State::Drawing => true,
+            selection::State::Adjusting => self.selection.is_resizing(),
+            selection::State::Selected => false,
+        };
+        wanted && phase && !self.over_chrome
+    }
+
     /// Where the shade animation is heading.
     fn shade_target(&self) -> f64 {
         if self.selection.state() == selection::State::Ready {
@@ -75,6 +127,9 @@ impl ViewState {
 struct Inner {
     frame: gdk::Texture,
     map: ImageMap,
+    /// The frame's pixels, for the magnifier's colour; filled in off the
+    /// main loop after opening.
+    pixels: RefCell<Option<Image>>,
     views: RefCell<Vec<View>>,
     on_event: Box<dyn Fn(Event)>,
     closed: Cell<bool>,
@@ -101,6 +156,7 @@ impl Overlay {
         let inner = Rc::new(Inner {
             frame,
             map,
+            pixels: RefCell::new(None),
             views: RefCell::new(Vec::new()),
             on_event: Box::new(on_event),
             closed: Cell::new(false),
@@ -119,6 +175,22 @@ impl Overlay {
                 if let Some(inner) = weak.upgrade() {
                     log::info!("overlay closed by CLIPSHOT_OVERLAY_TIMEOUT");
                     finish(&inner, Event::Cancelled);
+                }
+            });
+        }
+        // Fetch the pixels for the colour readout without blocking the UI.
+        {
+            let weak = Rc::downgrade(&inner);
+            let texture = inner.frame.clone();
+            glib::spawn_future_local(async move {
+                let Ok(Ok(image)) =
+                    gio::spawn_blocking(move || crate::save::download(&texture)).await
+                else {
+                    return;
+                };
+                if let Some(inner) = weak.upgrade() {
+                    inner.pixels.replace(Some(image));
+                    refresh_all(&inner);
                 }
             });
         }
@@ -146,12 +218,40 @@ impl Overlay {
         self.inner.views.borrow().first().map(|v| v.window.clone())
     }
 
-    /// Replaces the first monitor's selection state, for UI dumps.
+    /// Changes the first monitor's state, for UI dumps.
     pub fn with_first_state(&self, f: impl FnOnce(&mut ViewState)) {
         if let Some(view) = self.inner.views.borrow().first() {
             f(&mut view.state.borrow_mut());
-            view.canvas.queue_draw();
         }
+        refresh_all(&self.inner);
+    }
+
+    /// Waits until the frame's pixels are ready (for UI dumps).
+    pub fn wait_for_pixels(&self) {
+        let ctx = glib::MainContext::default();
+        while self.inner.pixels.borrow().is_none() {
+            ctx.iteration(true);
+        }
+        refresh_all(&self.inner);
+    }
+}
+
+/// Redraws every view and moves its chrome.
+fn refresh_all(inner: &Rc<Inner>) {
+    let pixels = inner.pixels.borrow();
+    for view in inner.views.borrow().iter() {
+        view.chrome
+            .update(&view.scene, &view.state.borrow(), pixels.as_ref());
+        view.canvas.queue_draw();
+    }
+}
+
+fn refresh(inner: &Rc<Inner>, index: usize) {
+    let pixels = inner.pixels.borrow();
+    if let Some(view) = inner.views.borrow().get(index) {
+        view.chrome
+            .update(&view.scene, &view.state.borrow(), pixels.as_ref());
+        view.canvas.queue_draw();
     }
 }
 
@@ -163,38 +263,50 @@ fn build_view(
     options: &Options,
 ) -> View {
     let bounds = Rect::new(0.0, 0.0, monitor.logical.w, monitor.logical.h);
-    let mut selection = Selection::new(bounds);
-    if options.full_screen {
-        selection = Selection::new_full(bounds);
-    }
+    let selection = if options.full_screen {
+        Selection::new_full(bounds)
+    } else {
+        Selection::new(bounds)
+    };
     let mut view_state = ViewState {
         selection,
         pointer: None,
         shade: 0.0,
+        over_chrome: false,
+        magnifier_mode: options.magnifier,
+        magnifier_on: options.magnifier == MagnifierMode::Always,
+        shift_held: false,
+        guides_on: options.guides,
     };
     view_state.settle();
     let state = Rc::new(RefCell::new(view_state));
 
-    // Where the whole frame lies relative to this monitor, in logical pixels.
     let layout = inner.map.layout();
-    let frame_bounds = graphene::Rect::new(
-        (layout.x - monitor.logical.x) as f32,
-        (layout.y - monitor.logical.y) as f32,
-        layout.w as f32,
-        layout.h as f32,
-    );
+    let scene = Rc::new(Scene {
+        frame: inner.frame.clone(),
+        frame_bounds: graphene::Rect::new(
+            (layout.x - monitor.logical.x) as f32,
+            (layout.y - monitor.logical.y) as f32,
+            layout.w as f32,
+            layout.h as f32,
+        ),
+        monitor,
+        map: inner.map.clone(),
+    });
     let painter = {
-        let frame = inner.frame.clone();
+        let scene = Rc::clone(&scene);
         let state = Rc::clone(&state);
         Box::new(move |s: &gtk::Snapshot, w: f32, h: f32| {
-            paint(s, &frame, frame_bounds, &state.borrow(), w, h);
+            paint::paint(s, &scene, &state.borrow(), w, h);
         })
     };
     let canvas = Canvas::new(painter);
     canvas.set_cursor_from_name(Some("crosshair"));
 
+    let chrome = Chrome::new();
     let root = gtk::Overlay::new();
     root.set_child(Some(&canvas));
+    root.add_overlay(&chrome.layer);
     let window = gtk::Window::builder()
         .decorated(false)
         .title("Clipshot")
@@ -204,11 +316,22 @@ fn build_view(
         window.set_application(Some(app));
     }
     install_input(inner, index, &window, &root, &canvas, &state);
+    // Widgets measure correctly only once styled, so place the chrome again
+    // when the window is shown.
+    {
+        let weak = Rc::downgrade(inner);
+        window.connect_map(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                refresh(&inner, index);
+            }
+        });
+    }
     window.fullscreen_on_monitor(&gdk_monitor);
     View {
-        monitor,
         window,
         canvas,
+        chrome,
+        scene,
         state,
     }
 }
@@ -225,7 +348,7 @@ fn install_input(
     let handle = {
         let weak = weak.clone();
         let canvas = canvas.clone();
-        let state_for_handle = Rc::clone(state);
+        let state = Rc::clone(state);
         move |outcome: Outcome| {
             let Some(inner) = weak.upgrade() else {
                 return;
@@ -233,34 +356,24 @@ fn install_input(
             match outcome {
                 Outcome::Ignored => {}
                 Outcome::Changed => {
-                    animate_shade(&canvas, &state_for_handle);
-                    canvas.queue_draw();
+                    animate_shade(&canvas, &state);
+                    refresh(&inner, index);
                 }
                 Outcome::Cancelled => finish(&inner, Event::Cancelled),
-                Outcome::Run(action) => {
-                    let views = inner.views.borrow();
-                    let Some(view) = views.get(index) else {
-                        return;
-                    };
-                    let Some(r) = view.state.borrow().selection.rect() else {
-                        return;
-                    };
-                    let global = r.translate(view.monitor.logical.x, view.monitor.logical.y);
-                    drop(views);
-                    let crop = inner.map.crop(global);
-                    finish(
-                        &inner,
-                        Event::Run {
-                            action,
-                            selection: global,
-                            crop,
-                        },
-                    );
-                }
+                Outcome::Run(action) => run(&inner, index, action),
             }
         }
     };
     let handle = Rc::new(handle);
+    let redraw = {
+        let weak = weak.clone();
+        move || {
+            if let Some(inner) = weak.upgrade() {
+                refresh(&inner, index);
+            }
+        }
+    };
+    let redraw = Rc::new(redraw);
 
     // Primary button: press, drag, release.
     let drag = gtk::GestureDrag::new();
@@ -289,6 +402,7 @@ fn install_input(
             let mods = modifiers(g.current_event_state());
             let mut st = state.borrow_mut();
             st.pointer = Some(p);
+            st.shift_held = mods.shift;
             let out = st.selection.motion(p, mods);
             drop(st);
             handle(out);
@@ -329,27 +443,44 @@ fn install_input(
     }
     root.add_controller(click);
 
-    // Hover: pointer position for guides and the magnifier.
+    // Hover: pointer position, cursor, guides, magnifier.
     let motion = gtk::EventControllerMotion::new();
     {
         let state = Rc::clone(state);
         let canvas = canvas.clone();
-        motion.connect_motion(move |_, x, y| {
+        let redraw = Rc::clone(&redraw);
+        let weak = weak.clone();
+        let root = root.clone();
+        motion.connect_motion(move |c, x, y| {
             let p = Point::new(x, y);
+            let over = weak
+                .upgrade()
+                .and_then(|inner| {
+                    inner
+                        .views
+                        .borrow()
+                        .get(index)
+                        .map(|v| v.chrome.contains(&root, p))
+                })
+                .unwrap_or(false);
             let mut st = state.borrow_mut();
             st.pointer = Some(p);
+            st.over_chrome = over;
+            st.shift_held = c
+                .current_event_state()
+                .contains(gdk::ModifierType::SHIFT_MASK);
             let zone = st.selection.zone_at(p);
             drop(st);
             canvas.set_cursor_from_name(Some(zone.cursor_name()));
-            canvas.queue_draw();
+            redraw();
         });
     }
     {
         let state = Rc::clone(state);
-        let canvas = canvas.clone();
+        let redraw = Rc::clone(&redraw);
         motion.connect_leave(move |_| {
             state.borrow_mut().pointer = None;
-            canvas.queue_draw();
+            redraw();
         });
     }
     root.add_controller(motion);
@@ -359,11 +490,33 @@ fn install_input(
     {
         let state = Rc::clone(state);
         let handle = Rc::clone(&handle);
+        let redraw = Rc::clone(&redraw);
         keys.connect_key_pressed(move |_, keyval, _, mods| {
+            if matches!(keyval, gdk::Key::Shift_L | gdk::Key::Shift_R) {
+                state.borrow_mut().shift_held = true;
+                redraw();
+                return glib::Propagation::Proceed;
+            }
             let Some(key) = key(keyval) else {
                 return glib::Propagation::Proceed;
             };
-            let out = state.borrow_mut().selection.key_press(key, modifiers(mods));
+            let m = modifiers(mods);
+            // Session toggles that are not part of the selection (OV-25).
+            if !m.ctrl && key == Key::Char('z') {
+                let mut st = state.borrow_mut();
+                st.magnifier_on = !st.magnifier_on;
+                drop(st);
+                redraw();
+                return glib::Propagation::Stop;
+            }
+            if !m.ctrl && key == Key::Char('g') {
+                let mut st = state.borrow_mut();
+                st.guides_on = !st.guides_on;
+                drop(st);
+                redraw();
+                return glib::Propagation::Stop;
+            }
+            let out = state.borrow_mut().selection.key_press(key, m);
             let used = out != Outcome::Ignored;
             handle(out);
             if used {
@@ -375,13 +528,41 @@ fn install_input(
     }
     {
         let state = Rc::clone(state);
+        let redraw = Rc::clone(&redraw);
         keys.connect_key_released(move |_, keyval, _, _| {
-            if let Some(key) = key(keyval) {
+            if matches!(keyval, gdk::Key::Shift_L | gdk::Key::Shift_R) {
+                state.borrow_mut().shift_held = false;
+                redraw();
+            } else if let Some(key) = key(keyval) {
                 state.borrow_mut().selection.key_release(key);
             }
         });
     }
     window.add_controller(keys);
+}
+
+/// Reports an action on the view's selection and closes the overlay.
+fn run(inner: &Rc<Inner>, index: usize, action: selection::Action) {
+    let (global, crop) = {
+        let views = inner.views.borrow();
+        let Some(view) = views.get(index) else {
+            return;
+        };
+        let Some(r) = view.state.borrow().selection.rect() else {
+            return;
+        };
+        let m = &view.scene.monitor.logical;
+        let global = r.translate(m.x, m.y);
+        (global, inner.map.crop(global))
+    };
+    finish(
+        inner,
+        Event::Run {
+            action,
+            selection: global,
+            crop,
+        },
+    );
 }
 
 /// Cross-fades the shade towards its target over 150 ms (instant with
@@ -447,143 +628,4 @@ fn close_windows(inner: &Rc<Inner>) {
     for view in inner.views.borrow_mut().drain(..) {
         view.window.destroy();
     }
-}
-
-const WHITE: gdk::RGBA = gdk::RGBA::new(1.0, 1.0, 1.0, 1.0);
-/// Dark line outside the white border (OV-04).
-const OUTLINE: gdk::RGBA = gdk::RGBA::new(0.0, 0.0, 0.0, 0.5);
-/// Ring around handles and grips.
-const RING: gdk::RGBA = gdk::RGBA::new(0.0, 0.0, 0.0, 0.35);
-const HANDLE_SHADOW: gdk::RGBA = gdk::RGBA::new(0.0, 0.0, 0.0, 0.5);
-/// Visual size of a corner handle (its hit target is 24 px).
-const HANDLE: f32 = 12.0;
-/// Edge grips are drawn on edges at least this long (OV-06).
-const GRIP_MIN_EDGE: f64 = 64.0;
-/// Below this size handles move outside the corners so they do not cover
-/// the content.
-const SMALL: f64 = 48.0;
-
-fn rect(r: Rect) -> graphene::Rect {
-    graphene::Rect::new(r.x as f32, r.y as f32, r.w as f32, r.h as f32)
-}
-
-/// Draws one monitor's view: its slice of the frame, the shade, then the
-/// selection with its border, handles and grips.
-fn paint(
-    s: &gtk::Snapshot,
-    frame: &gdk::Texture,
-    frame_bounds: graphene::Rect,
-    state: &ViewState,
-    w: f32,
-    h: f32,
-) {
-    let all = graphene::Rect::new(0.0, 0.0, w, h);
-    s.push_clip(&all);
-    // Nearest-neighbour, so on a monitor at the image scale each image pixel
-    // lands on one device pixel (C1, C2).
-    s.append_scaled_texture(frame, gsk::ScalingFilter::Nearest, &frame_bounds);
-
-    let selection = state
-        .selection
-        .rect()
-        .filter(|_| state.selection.state() != selection::State::Ready);
-    // Shade: 20% everywhere when ready, 50% outside the selection, cross-faded.
-    let t = state.shade.clamp(0.0, 1.0) as f32;
-    if t < 1.0 {
-        s.append_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.2 * (1.0 - t)), &all);
-    }
-    if let Some(r) = selection.filter(|_| t > 0.0) {
-        let shade = gdk::RGBA::new(0.0, 0.0, 0.0, 0.5 * t);
-        let (x0, y0, x1, y1) = (r.x as f32, r.y as f32, r.right() as f32, r.bottom() as f32);
-        for band in [
-            graphene::Rect::new(0.0, 0.0, w, y0),
-            graphene::Rect::new(0.0, y1, w, h - y1),
-            graphene::Rect::new(0.0, y0, x0, y1 - y0),
-            graphene::Rect::new(x1, y0, w - x1, y1 - y0),
-        ] {
-            if band.width() > 0.0 && band.height() > 0.0 {
-                s.append_color(&shade, &band);
-            }
-        }
-    }
-    if let Some(r) = selection {
-        paint_selection(s, r);
-    }
-    s.pop();
-}
-
-/// Border: 2 px white inside the selection and a 1 px dark line outside it,
-/// so one of the two shows on any content (OV-04). Then the handles and
-/// grips (OV-05, OV-06).
-fn paint_selection(s: &gtk::Snapshot, r: Rect) {
-    let outer = gsk::RoundedRect::from_rect(rect(r.inflate(1.0)), 0.0);
-    s.append_border(&outer, &[1.0; 4], &[OUTLINE; 4]);
-    let inner = gsk::RoundedRect::from_rect(rect(r), 0.0);
-    s.append_border(&inner, &[2.0; 4], &[WHITE; 4]);
-
-    // Handle centres sit on the white border's midline, or outside the
-    // corners for a small selection.
-    let out = if r.w < SMALL || r.h < SMALL {
-        -6.0
-    } else {
-        1.0
-    };
-    let corners = [
-        (r.x + out, r.y + out),
-        (r.right() - out, r.y + out),
-        (r.x + out, r.bottom() - out),
-        (r.right() - out, r.bottom() - out),
-    ];
-    for (cx, cy) in corners {
-        let disc = graphene::Rect::new(
-            cx as f32 - HANDLE / 2.0,
-            cy as f32 - HANDLE / 2.0,
-            HANDLE,
-            HANDLE,
-        );
-        knob(s, disc, HANDLE / 2.0, true);
-    }
-    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-    if r.w >= GRIP_MIN_EDGE {
-        for y in [r.y + 1.0, r.bottom() - 1.0] {
-            knob(
-                s,
-                graphene::Rect::new(cx as f32 - 8.0, y as f32 - 3.0, 16.0, 6.0),
-                3.0,
-                false,
-            );
-        }
-    }
-    if r.h >= GRIP_MIN_EDGE {
-        for x in [r.x + 1.0, r.right() - 1.0] {
-            knob(
-                s,
-                graphene::Rect::new(x as f32 - 3.0, cy as f32 - 8.0, 6.0, 16.0),
-                3.0,
-                false,
-            );
-        }
-    }
-}
-
-/// A white handle or grip with a thin dark ring, and a soft shadow for
-/// handles.
-fn knob(s: &gtk::Snapshot, bounds: graphene::Rect, radius: f32, shadow: bool) {
-    let shape = gsk::RoundedRect::from_rect(bounds, radius);
-    if shadow {
-        s.append_outset_shadow(&shape, &HANDLE_SHADOW, 0.0, 1.0, 0.0, 4.0);
-    }
-    let ring = gsk::RoundedRect::from_rect(
-        graphene::Rect::new(
-            bounds.x() - 1.0,
-            bounds.y() - 1.0,
-            bounds.width() + 2.0,
-            bounds.height() + 2.0,
-        ),
-        radius + 1.0,
-    );
-    s.append_border(&ring, &[1.0; 4], &[RING; 4]);
-    s.push_rounded_clip(&shape);
-    s.append_color(&WHITE, &bounds);
-    s.pop();
 }
