@@ -36,7 +36,7 @@ AUTOSTART    := $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/autostart/$(RELEASE_ID)
 # Fill a template: $(call fill,template,app-id,name,binary,schema-path)
 fill = sed -e 's|@APP_ID@|$(2)|g' -e 's|@NAME@|$(3)|g' -e 's|@BINARY@|$(4)|g' -e 's|@SCHEMA_PATH@|$(5)|g' $(1)
 
-.PHONY: build gate schema dev-install dev-uninstall ui-dump install uninstall install-autostart
+.PHONY: build gate schema dev-install dev-uninstall ui-dump install uninstall
 
 build:
 	cd "$(ROOT)" && cargo build -p clipshot
@@ -96,15 +96,8 @@ install:
 	glib-compile-schemas --strict "$(REL_SCHEMA_DIR)"
 	@$(RELOAD_BUS)
 
-# Starts the daily build at login, quietly in the background, so its
-# global shortcuts work. Phase 5's Start at Login switch manages this file.
-install-autostart:
-	install -d "$(dir $(AUTOSTART))"
-	sed -e 's|^Exec=.*|Exec="$(REL_BIN)" --gapplication-service|' "$(REL_DESKTOP)" > "$(AUTOSTART)"
-	printf 'X-GNOME-Autostart-enabled=true\n' >> "$(AUTOSTART)"
-	desktop-file-validate "$(AUTOSTART)"
-
-# Removes everything install and install-autostart created.
+# Removes everything install created, and the autostart file the Start
+# at Login switch writes.
 uninstall:
 	rm -f "$(REL_BIN)" "$(REL_DESKTOP)" "$(REL_SERVICE)" "$(REL_SCHEMA)" "$(REL_ICON)" "$(AUTOSTART)"
 	@if [ -d "$(REL_SCHEMA_DIR)" ]; then \
