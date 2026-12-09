@@ -68,10 +68,15 @@ pub trait Capturer {
     fn capture(&self) -> LocalBoxFuture<'static, Result<Frame, CaptureError>>;
 }
 
-/// Picks the capturer. `CLIPSHOT_FORCE_CAPTURE_FAILURE` (unavailable,
-/// not-allowed, timeout or failed) replaces it with one that always fails,
-/// for testing the failure paths.
+/// Picks the capturer. For testing, `CLIPSHOT_FORCE_CAPTURE_FAILURE`
+/// (unavailable, not-allowed, timeout or failed) gives one that always
+/// fails, and `CLIPSHOT_FIXTURE_CAPTURE=FILE.png` one that loads a file
+/// instead of capturing, so the steps after a capture can be checked
+/// without flashing the screen.
 pub fn capturer() -> Rc<dyn Capturer> {
+    if let Some(path) = std::env::var_os("CLIPSHOT_FIXTURE_CAPTURE") {
+        return Rc::new(Fixture(path.into()));
+    }
     match std::env::var("CLIPSHOT_FORCE_CAPTURE_FAILURE")
         .ok()
         .as_deref()
@@ -208,5 +213,25 @@ struct Failing(CaptureError);
 impl Capturer for Failing {
     fn capture(&self) -> LocalBoxFuture<'static, Result<Frame, CaptureError>> {
         future::ready(Err(self.0.clone())).boxed_local()
+    }
+}
+
+struct Fixture(std::path::PathBuf);
+
+impl Capturer for Fixture {
+    fn capture(&self) -> LocalBoxFuture<'static, Result<Frame, CaptureError>> {
+        let path = self.0.clone();
+        async move {
+            let start = Instant::now();
+            let texture = gio::spawn_blocking(move || gdk::Texture::from_filename(&path))
+                .await
+                .map_err(|_| CaptureError::Failed("loading the fixture crashed".into()))?
+                .map_err(|e| CaptureError::Failed(format!("cannot load the fixture: {e}")))?;
+            Ok(Frame {
+                texture,
+                elapsed: start.elapsed(),
+            })
+        }
+        .boxed_local()
     }
 }

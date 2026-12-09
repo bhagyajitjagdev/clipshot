@@ -18,3 +18,11 @@ pub fn capture_failed(app: &adw::Application, err: &CaptureError) {
     n.set_default_action(&format!("app.{}", action::SHOW_HISTORY));
     app.send_notification(Some(CAPTURE_ID), &n);
 }
+
+/// A capture that was taken but could not be copied or saved.
+pub fn action_failed(app: &adw::Application, title: &str, sentence: &str) {
+    let n = gio::Notification::new(title);
+    n.set_body(Some(sentence));
+    n.set_default_action(&format!("app.{}", action::SHOW_HISTORY));
+    app.send_notification(Some(CAPTURE_ID), &n);
+}

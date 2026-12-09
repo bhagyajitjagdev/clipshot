@@ -120,7 +120,6 @@ pub fn now() -> Timestamp {
 }
 
 /// Crops (if asked) and encodes a PNG, off the main loop.
-#[allow(dead_code, reason = "copying uses it from task 2.6")]
 pub async fn encode(
     texture: gdk::Texture,
     crop: Option<PixelRect>,

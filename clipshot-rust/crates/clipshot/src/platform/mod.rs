@@ -4,6 +4,7 @@
 
 pub mod caps;
 pub mod capture;
+pub mod clipboard;
 pub mod monitors;
 pub mod notify;
 pub mod portal;

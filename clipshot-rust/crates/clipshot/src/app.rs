@@ -11,7 +11,8 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use crate::platform::capture::{self, Capturer, Frame};
-use crate::platform::notify;
+use crate::platform::{clipboard, notify};
+use crate::save;
 use crate::{cli, config};
 
 /// Application actions, reachable as `app.<name>` and through
@@ -114,7 +115,9 @@ fn capture_screen(shared: &Rc<Shared>) {
                     frame.texture.height(),
                     frame.elapsed.as_millis()
                 );
-                shared.last_frame.replace(Some(Rc::new(frame)));
+                let frame = Rc::new(frame);
+                shared.last_frame.replace(Some(Rc::clone(&frame)));
+                copy_frame(&shared, &frame).await;
             }
             Err(err) => {
                 eprintln!("clipshot: {}", err.detail());
@@ -124,6 +127,26 @@ fn capture_screen(shared: &Rc<Shared>) {
             }
         }
     });
+}
+
+/// Copies a whole frame with no window open, so through `wl-copy`.
+async fn copy_frame(shared: &Rc<Shared>, frame: &Frame) {
+    let result = match save::encode(frame.texture.clone(), None).await {
+        Ok((png, _, _)) => clipboard::writer(None)
+            .set_png(png)
+            .await
+            .map_err(|e| (e.sentence().to_owned(), e.detail())),
+        Err(e) => Err((e.sentence(), e.to_string())),
+    };
+    match result {
+        Ok(()) => eprintln!("clipshot: copied the capture"),
+        Err((sentence, detail)) => {
+            eprintln!("clipshot: copy failed: {detail}");
+            if let Some(app) = shared.app() {
+                notify::action_failed(&app, "Screenshot Not Copied", &sentence);
+            }
+        }
+    }
 }
 
 fn quit(shared: &Rc<Shared>) {
