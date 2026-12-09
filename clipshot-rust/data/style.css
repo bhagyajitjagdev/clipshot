@@ -137,3 +137,24 @@
   opacity: 0.6;
   font-size: smaller;
 }
+
+/* Hint bar fades out when the pointer or selection comes close. */
+.clipshot-hint {
+  transition: opacity 150ms ease-out;
+}
+
+.clipshot-hint.clipshot-faded {
+  opacity: 0;
+  transition: opacity 100ms ease-in;
+}
+
+/* Cheat sheet card. */
+.clipshot-sheet {
+  padding: 18px 24px;
+  /* Text-heavy, so a stronger fill than other OSD surfaces. */
+  background-color: rgb(0 0 0 / 90%);
+}
+
+.clipshot-sheet-keys {
+  font-weight: bold;
+}

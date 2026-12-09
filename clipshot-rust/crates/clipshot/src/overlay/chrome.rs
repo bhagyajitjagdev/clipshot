@@ -52,13 +52,37 @@ const MENU: [Option<(&str, ChromeAction)>; 6] = [
     Some(("preferences", ChromeAction::Preferences)),
 ];
 
-/// Where the toolbar and menu ended up, for checks.
+/// Where the toolbar, menu and hint bar ended up, for checks.
 #[derive(Clone, Debug)]
 pub struct Report {
     pub toolbar: Option<(Rect, Side)>,
     pub buttons: Vec<String>,
     pub menu: Option<Rect>,
+    pub hint: Option<Rect>,
 }
+
+/// The cheat sheet: the overlay's whole key map (OV-21).
+const SHEET: [(&str, &str); 19] = [
+    ("Drag", "Draw a selection"),
+    ("Drag inside, on a handle", "Move, resize"),
+    ("Shift while drawing", "Square"),
+    ("Ctrl while drawing", "From the centre"),
+    ("Space while drawing", "Move the selection"),
+    ("Arrows, Shift+Arrows", "Nudge 1 px, 10 px"),
+    ("Ctrl+Arrows", "Resize"),
+    ("Enter", "Default action"),
+    ("Ctrl+C", "Copy"),
+    ("Ctrl+S", "Save"),
+    ("E", "Annotate"),
+    ("F, Ctrl+A", "Whole screen"),
+    ("Delete", "Clear the selection"),
+    ("Z", "Magnifier"),
+    ("G", "Guides"),
+    ("Tab", "Toolbar buttons"),
+    ("Right-click", "Clear, then cancel"),
+    ("Esc", "Cancel"),
+    ("?, F1", "This list"),
+];
 
 struct ToolButton {
     button: gtk::Button,
@@ -75,6 +99,11 @@ pub struct Chrome {
     menu: gtk::Box,
     placement: Cell<Option<(ToolbarPlacement, Size)>>,
     menu_at: Cell<Option<Rect>>,
+    hint: gtk::Box,
+    hint_ready: gtk::Box,
+    hint_selected: gtk::Box,
+    hint_at: Cell<Option<Rect>>,
+    sheet: gtk::Box,
 }
 
 impl Chrome {
@@ -170,10 +199,65 @@ impl Chrome {
             menu.append(&button);
         }
 
+        // Hint bar: one row of hints per phase (OV-20).
+        let default_label = match default {
+            DefaultAction::Copy => "Copy",
+            DefaultAction::Save => "Save",
+            DefaultAction::SaveAndCopy => "Save and Copy",
+            DefaultAction::Edit => "Annotate",
+        };
+        let hint = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        hint.add_css_class("clipshot-osd");
+        hint.add_css_class("clipshot-hint");
+        hint.set_can_target(false);
+        let hint_ready = hint_row(&[
+            (&[], "Drag to select"),
+            (&["F"], "Full screen"),
+            (&["?"], "Shortcuts"),
+            (&["Esc"], "Cancel"),
+        ]);
+        let hint_selected = hint_row(&[
+            (&["Enter"], default_label),
+            (&["Ctrl", "S"], "Save"),
+            (&["E"], "Annotate"),
+            (&["←", "→"], "Nudge"),
+            (&["Esc"], "Cancel"),
+        ]);
+        hint.append(&hint_ready);
+        hint.append(&hint_selected);
+
+        // Cheat sheet card, centred (OV-21).
+        let sheet = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        sheet.add_css_class("clipshot-osd");
+        sheet.add_css_class("clipshot-sheet");
+        sheet.set_can_target(false);
+        sheet.set_visible(false);
+        let title = gtk::Label::new(Some("Keyboard Shortcuts"));
+        title.add_css_class("heading");
+        title.set_xalign(0.0);
+        sheet.append(&title);
+        let grid = gtk::Grid::builder()
+            .row_spacing(6)
+            .column_spacing(24)
+            .build();
+        for (row, (keys, text)) in SHEET.iter().enumerate() {
+            let k = gtk::Label::new(Some(keys));
+            k.add_css_class("clipshot-sheet-keys");
+            k.set_xalign(0.0);
+            let t = gtk::Label::new(Some(text));
+            t.set_xalign(0.0);
+            grid.attach(&k, 0, row as i32, 1, 1);
+            grid.attach(&t, 1, row as i32, 1, 1);
+        }
+        sheet.append(&grid);
+        sheet.update_property(&[gtk::accessible::Property::Label("Keyboard shortcuts")]);
+
         layer.put(&pill, 0.0, 0.0);
         layer.put(&caption, 0.0, 0.0);
+        layer.put(&hint, 0.0, 0.0);
         layer.put(&toolbar, 0.0, 0.0);
         layer.put(&menu, 0.0, 0.0);
+        layer.put(&sheet, 0.0, 0.0);
         Self {
             layer,
             pill,
@@ -183,6 +267,11 @@ impl Chrome {
             menu,
             placement: Cell::new(None),
             menu_at: Cell::new(None),
+            hint,
+            hint_ready,
+            hint_selected,
+            hint_at: Cell::new(None),
+            sheet,
         }
     }
 
@@ -201,6 +290,7 @@ impl Chrome {
                 .map(|(p, size)| (Rect::new(p.origin.x, p.origin.y, size.w, size.h), p.side)),
             buttons: self.buttons.iter().map(|b| b.label.to_owned()).collect(),
             menu: self.menu_at.get().filter(|_| self.menu.is_visible()),
+            hint: self.hint_at.get().filter(|_| self.hint.is_visible()),
         }
     }
 
@@ -236,6 +326,42 @@ impl Chrome {
                 None
             }
         };
+
+        // Hint bar: bottom centre, at the top when the toolbar needs the
+        // bottom, faded when the pointer or selection comes close (OV-20).
+        let selected = state.selection.state() == State::Selected;
+        self.hint_ready.set_visible(!selected);
+        self.hint_selected.set_visible(selected);
+        if state.hints && !state.sheet_open {
+            let size = measure(&self.hint);
+            let toolbar = self.placement.get().filter(|_| self.toolbar.is_visible());
+            let edge = docking::hint_edge(toolbar, bounds);
+            let r = docking::hint_rect(edge, size, bounds);
+            self.layer.move_(&self.hint, r.x, r.y);
+            self.hint_at.set(Some(r));
+            let fade = docking::hint_should_fade(r, state.pointer, selection);
+            if fade {
+                self.hint.add_css_class("clipshot-faded");
+            } else {
+                self.hint.remove_css_class("clipshot-faded");
+            }
+            self.hint.set_visible(true);
+        } else {
+            self.hint.set_visible(false);
+        }
+
+        // Cheat sheet, centred.
+        if state.sheet_open {
+            let size = measure(&self.sheet);
+            self.layer.move_(
+                &self.sheet,
+                ((bounds.w - size.w) / 2.0).max(0.0),
+                ((bounds.h - size.h) / 2.0).max(0.0),
+            );
+            self.sheet.set_visible(true);
+        } else {
+            self.sheet.set_visible(false);
+        }
 
         // Size pill: image pixels, with the origin while adjusting (OV-09).
         match selection {
@@ -318,6 +444,25 @@ impl Chrome {
     pub fn first_button(&self) -> Option<&gtk::Button> {
         self.buttons.first().map(|b| &b.button)
     }
+}
+
+/// One row of hints: key caps followed by what they do.
+fn hint_row(items: &[(&[&str], &str)]) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 18);
+    row.set_valign(gtk::Align::Center);
+    for (keys, text) in items {
+        let item = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        item.set_valign(gtk::Align::Center);
+        for k in *keys {
+            let cap = gtk::Label::new(Some(k));
+            cap.add_css_class("clipshot-keycap");
+            cap.set_valign(gtk::Align::Center);
+            item.append(&cap);
+        }
+        item.append(&gtk::Label::new(Some(text)));
+        row.append(&item);
+    }
+    row
 }
 
 fn osd_label() -> gtk::Label {

@@ -137,11 +137,15 @@ impl Settings {
         IfExistsChoice::parse(&self.string("if-exists")).into()
     }
 
+    /// Counts a capture. Hints show for the first five captures: at the
+    /// fifth, Show Hints switches itself off, once (FR-05, OV-20). Turned on
+    /// again later, it stays on.
     pub fn count_capture(&self) {
-        self.set_int(
-            "captures-taken",
-            self.int("captures-taken").saturating_add(1),
-        );
+        let count = self.int("captures-taken").saturating_add(1);
+        self.set_int("captures-taken", count);
+        if count == 5 {
+            self.set_bool("show-hints", false);
+        }
     }
 
     /// The value for the `%i` token: increments and returns.

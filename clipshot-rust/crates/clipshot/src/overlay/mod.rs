@@ -78,6 +78,8 @@ pub struct Options {
     pub magnifier: MagnifierMode,
     pub guides: bool,
     pub default_action: DefaultAction,
+    /// Show the hint bar (first captures, or the Show Hints preference).
+    pub hints: bool,
 }
 
 impl Default for Options {
@@ -89,6 +91,7 @@ impl Default for Options {
             magnifier: MagnifierMode::Always,
             guides: true,
             default_action: DefaultAction::Copy,
+            hints: true,
         }
     }
 }
@@ -122,6 +125,9 @@ pub struct ViewState {
     pub menu_open: bool,
     /// Strength of the confirmation flash over the selection, 1 to 0 (OV-26).
     pub flash: f64,
+    pub hints: bool,
+    /// The cheat sheet card is open (OV-21).
+    pub sheet_open: bool,
 }
 
 impl ViewState {
@@ -379,6 +385,8 @@ fn build_view(
         guides_on: options.guides,
         menu_open: false,
         flash: 0.0,
+        hints: options.hints,
+        sheet_open: false,
     };
     view_state.settle();
     let state = Rc::new(RefCell::new(view_state));
@@ -623,6 +631,17 @@ fn install_input(
                 state.borrow_mut().shift_held = true;
                 redraw();
                 return glib::Propagation::Proceed;
+            }
+            // ? and F1 open and close the cheat sheet; Esc closes it first.
+            let sheet_open = state.borrow().sheet_open;
+            if matches!(keyval, gdk::Key::question | gdk::Key::F1)
+                || (sheet_open && keyval == gdk::Key::Escape)
+            {
+                let mut st = state.borrow_mut();
+                st.sheet_open = !st.sheet_open && keyval != gdk::Key::Escape;
+                drop(st);
+                redraw();
+                return glib::Propagation::Stop;
             }
             // Tab moves focus into the toolbar; GTK then moves between its
             // buttons and Space or Enter presses the focused one (OV-13).

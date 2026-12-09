@@ -46,6 +46,7 @@ const SURFACES: &[&str] = &[
     "overlay-low",
     "overlay-full",
     "overlay-more",
+    "overlay-sheet",
 ];
 
 /// The mockup's "Near the bottom edge" preset, and the whole screen.
@@ -121,7 +122,14 @@ fn build(surface: &str) -> Option<Built> {
         "test" => Some(test_window().into()),
         "icons" => Some(icons_window().into()),
         "osd" => Some(osd_window().into()),
-        "overlay-ready" => overlay_surface(|_| {}, Some(Box::new(|_, t| check_ready(t)))),
+        "overlay-ready" => overlay_surface(
+            |_| {},
+            Some(Box::new(|o, t| {
+                let hint = o.first_report().and_then(|r| r.hint);
+                check_ready(t, hint)
+            })),
+        ),
+        "overlay-sheet" => overlay_surface(|st| st.sheet_open = true, None),
         "overlay-selected" => overlay_surface(
             |st| select(st, PRESET_SELECTED),
             Some(Box::new(|o, t| {
@@ -230,8 +238,13 @@ fn pixels(texture: &gdk::Texture) -> (Vec<u8>, usize) {
     (bytes.to_vec(), stride)
 }
 
-/// 3.1: outside the chrome, every pixel is the fixture under a 20% shade.
-fn check_ready(rendered: &gdk::Texture) -> Result<String, String> {
+/// 3.1: outside the chrome (the hint bar and its shadow), every pixel is the
+/// fixture under a 20% shade.
+fn check_ready(
+    rendered: &gdk::Texture,
+    hint: Option<clipshot_core::geometry::Rect>,
+) -> Result<String, String> {
+    let chrome = hint.map(|r| r.inflate(12.0));
     let fixture = crate::overlay::fixture::frame().ok_or("no fixture")?;
     let (got, gs) = pixels(rendered);
     let (want, ws) = pixels(&fixture);
@@ -245,8 +258,15 @@ fn check_ready(rendered: &gdk::Texture) -> Result<String, String> {
     }
     let mut wrong = 0usize;
     let mut worst = 0u8;
+    let mut compared = 0usize;
     for y in 0..h {
         for x in 0..w {
+            if chrome.is_some_and(|r| {
+                r.contains(clipshot_core::geometry::Point::new(x as f64, y as f64))
+            }) {
+                continue;
+            }
+            compared += 1;
             for c in 0..3 {
                 let src = want[y * ws + x * 4 + c];
                 let expected = (f32::from(src) * 0.8).round() as u8;
@@ -260,8 +280,7 @@ fn check_ready(rendered: &gdk::Texture) -> Result<String, String> {
     }
     if wrong == 0 {
         Ok(format!(
-            "all {} pixels are the fixture under a 20% shade (largest difference {worst})",
-            w * h
+            "all {compared} pixels outside the hint bar are the fixture under a 20% shade (largest difference {worst})"
         ))
     } else {
         Err(format!(

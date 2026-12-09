@@ -231,6 +231,7 @@ fn open_overlay(shared: &Rc<Shared>, frame: Rc<Frame>, full_screen: bool) {
         magnifier: shared.settings.magnifier(),
         guides: shared.settings.crosshair_guides(),
         default_action: shared.settings.default_action(),
+        hints: shared.settings.show_hints(),
     };
     let on_event = {
         let shared = Rc::downgrade(shared);
