@@ -15,9 +15,16 @@ pub const WINDOWS: [(f64, f64, f64, f64, bool); 3] = [
 ];
 
 pub fn frame() -> Option<gdk::Texture> {
-    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, WIDTH, HEIGHT).ok()?;
+    frame_at(1)
+}
+
+/// The fixture drawn at `scale` times its logical size, as a HiDPI capture.
+pub fn frame_at(scale: i32) -> Option<gdk::Texture> {
+    let (pw, ph) = (WIDTH * scale, HEIGHT * scale);
+    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, pw, ph).ok()?;
     {
         let cr = cairo::Context::new(&surface).ok()?;
+        cr.scale(f64::from(scale), f64::from(scale));
         // Wallpaper: dark violet with blue and purple glows.
         cr.set_source_rgb(0.141, 0.122, 0.192);
         cr.paint().ok()?;
@@ -90,8 +97,8 @@ pub fn frame() -> Option<gdk::Texture> {
     let bytes = glib::Bytes::from_owned(data);
     Some(
         gdk::MemoryTexture::new(
-            WIDTH,
-            HEIGHT,
+            pw,
+            ph,
             gdk::MemoryFormat::B8g8r8a8Premultiplied,
             &bytes,
             stride,

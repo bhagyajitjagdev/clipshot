@@ -65,13 +65,7 @@ pub fn loupe_origin(p: Point, bounds: Rect) -> Point {
 pub fn paint(s: &gtk::Snapshot, scene: &Scene, state: &ViewState, w: f32, h: f32) {
     let all = graphene::Rect::new(0.0, 0.0, w, h);
     s.push_clip(&all);
-    // Nearest-neighbour, so on a monitor at the image scale each image pixel
-    // lands on one device pixel (C1, C2).
-    s.append_scaled_texture(
-        &scene.frame,
-        gsk::ScalingFilter::Nearest,
-        &scene.frame_bounds,
-    );
+    draw_frame(s, scene);
 
     let selection = state
         .selection
@@ -119,6 +113,32 @@ pub fn paint(s: &gtk::Snapshot, scene: &Scene, state: &ViewState, w: f32, h: f32
         paint_loupe(s, scene, p, Rect::new(0.0, 0.0, f64::from(w), f64::from(h)));
     }
     s.pop();
+}
+
+/// Draws the frame so that one image pixel lands on one device pixel on a
+/// monitor at the image scale (C1, C2, R4).
+///
+/// Given logical bounds smaller than the texture, GSK treats the texture as
+/// minified and filters it down to logical resolution before the device
+/// scale enlarges it again, which made the frozen frame soft at 200%. So the
+/// texture is drawn at its own pixel size inside a transform that scales by
+/// the inverse of the image scale: GSK then sees no minification, and the
+/// window's device scale maps it 1:1. On a monitor below the image scale
+/// (mixed scales, L10) the same drawing shrinks it with nearest-neighbour.
+fn draw_frame(s: &gtk::Snapshot, scene: &Scene) {
+    let k = scene.map.scale() as f32;
+    let b = scene.frame_bounds;
+    s.save();
+    s.translate(&graphene::Point::new(b.x(), b.y()));
+    s.scale(1.0 / k, 1.0 / k);
+    let pixels = graphene::Rect::new(
+        0.0,
+        0.0,
+        scene.frame.width() as f32,
+        scene.frame.height() as f32,
+    );
+    s.append_scaled_texture(&scene.frame, gsk::ScalingFilter::Nearest, &pixels);
+    s.restore();
 }
 
 /// Border: 2 px white inside the selection and a 1 px dark line outside it,

@@ -489,10 +489,10 @@ fn build_view(
                                         let surface_scale = w.surface().map(|s| s.scale()).unwrap_or(0.0);
                     if let Some(surface) = w.surface() {
                         surface.connect_notify_local(Some("scale"), |s, _| {
-                            log::info!("overlay now drawn at scale {}", s.scale());
+                            log::debug!("overlay now drawn at scale {}", s.scale());
                         });
                     }
-                    log::info!(
+                    log::debug!(
                         "overlay on {} ({}x{} at scale {}): drawn at scale {surface_scale}, frame at {image_scale:.3}",
                         m.connector,
                         m.logical.w,

@@ -21,6 +21,8 @@ type Check = Box<dyn Fn(&gdk::Texture) -> Result<String, String>>;
 /// anything that must stay alive while it renders.
 struct Built {
     window: gtk::Window,
+    /// Device scale to render at (2 emulates a 200% monitor).
+    scale: f32,
     check: Option<Check>,
     _keep: Option<Box<dyn std::any::Any>>,
 }
@@ -29,6 +31,7 @@ impl From<gtk::Window> for Built {
     fn from(window: gtk::Window) -> Self {
         Self {
             window,
+            scale: 1.0,
             check: None,
             _keep: None,
         }
@@ -49,6 +52,7 @@ const SURFACES: &[&str] = &[
     "overlay-sheet",
     "overlay-ghost",
     "overlay-contrast",
+    "overlay-2x",
 ];
 
 /// The mockup's "Near the bottom edge" preset, and the whole screen.
@@ -135,6 +139,7 @@ fn build(surface: &str) -> Option<Built> {
         "overlay-ghost" => {
             overlay_surface(|st| st.selection.set_ghost(Some(PRESET_SELECTED)), None)
         }
+        "overlay-2x" => overlay_2x(),
         "overlay-contrast" => {
             if let Some(settings) = gtk::Settings::default() {
                 settings.set_gtk_interface_contrast(gtk::InterfaceContrast::More);
@@ -230,6 +235,7 @@ fn overlay_surface(
     });
     Some(Built {
         window,
+        scale: 1.0,
         check,
         _keep: Some(Box::new(overlay)),
     })
@@ -245,6 +251,104 @@ fn select(state: &mut crate::overlay::ViewState, r: clipshot_core::geometry::Rec
     sel.motion(Point::new(r.right(), r.bottom()), Modifiers::NONE);
     sel.release(Point::new(r.right(), r.bottom()), Modifiers::NONE);
     state.settle();
+}
+
+/// The overlay as GTK draws it on a 200% monitor: a 2560x1440 frame on a
+/// 1280x720 logical monitor, rendered at scale 2, checked pixel by pixel.
+fn overlay_2x() -> Option<Built> {
+    use clipshot_core::geometry::{Monitor, Rect};
+    let frame = crate::overlay::fixture::frame_at(2)?;
+    let (gdk_monitor, _) = crate::platform::monitors::current_with_gdk()
+        .into_iter()
+        .next()?;
+    let monitor = Monitor {
+        connector: "Meta-0".into(),
+        logical: Rect::new(0.0, 0.0, 1280.0, 720.0),
+        scale: 2.0,
+    };
+    let options = crate::overlay::Options {
+        hints: false,
+        ..crate::overlay::Options::default()
+    };
+    let overlay =
+        crate::overlay::Overlay::new(frame, vec![(gdk_monitor, monitor)], options, |_| {}).ok()?;
+    let window = overlay.first_window()?;
+    Some(Built {
+        window,
+        scale: 2.0,
+        check: Some(Box::new(|t: &gdk::Texture| {
+            let fixture = crate::overlay::fixture::frame_at(2).ok_or("no fixture")?;
+            compare_shaded(t, &fixture, None)
+        })),
+        _keep: Some(Box::new(overlay)),
+    })
+}
+
+/// Every pixel of `rendered` is `fixture` under a 20% shade (outside `skip`).
+fn compare_shaded(
+    rendered: &gdk::Texture,
+    fixture: &gdk::Texture,
+    skip: Option<clipshot_core::geometry::Rect>,
+) -> Result<String, String> {
+    let (got, gs) = pixels(rendered);
+    let (want, ws) = pixels(fixture);
+    let (w, h) = (fixture.width() as usize, fixture.height() as usize);
+    if (rendered.width() as usize, rendered.height() as usize) != (w, h) {
+        return Err(format!(
+            "rendered {}x{}, expected {w}x{h}",
+            rendered.width(),
+            rendered.height()
+        ));
+    }
+    let (mut wrong, mut worst, mut compared) = (0usize, 0u8, 0usize);
+    let mut worst_at = (0usize, 0usize);
+    for y in 0..h {
+        for x in 0..w {
+            if skip.is_some_and(|r| {
+                r.contains(clipshot_core::geometry::Point::new(x as f64, y as f64))
+            }) {
+                continue;
+            }
+            compared += 1;
+            for c in 0..3 {
+                let expected = (f32::from(want[y * ws + x * 4 + c]) * 0.8).round() as u8;
+                let diff = got[y * gs + x * 4 + c].abs_diff(expected);
+                if diff > worst {
+                    worst = diff;
+                    worst_at = (x, y);
+                }
+                if diff > 1 {
+                    wrong += 1;
+                }
+            }
+        }
+    }
+    if wrong > 0 {
+        // Show rendered and expected red values around the worst pixel.
+        let (wx, wy) = worst_at;
+        for y in wy.saturating_sub(2)..(wy + 3).min(h) {
+            let row = |buf: &[u8], st: usize, f: f32| {
+                (wx.saturating_sub(4)..(wx + 5).min(w))
+                    .map(|x| format!("{:3}", (f32::from(buf[y * st + x * 4]) * f).round() as u8))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            eprintln!(
+                "  y={y}  got {}  |  want {}",
+                row(&got, gs, 1.0),
+                row(&want, ws, 0.8)
+            );
+        }
+    }
+    if wrong == 0 {
+        Ok(format!(
+            "all {compared} pixels match at {w}x{h} (largest difference {worst})"
+        ))
+    } else {
+        Err(format!(
+            "{wrong} channel values differ by more than 1 (largest {worst}) at {w}x{h}"
+        ))
+    }
 }
 
 /// RGBA bytes of a texture.
@@ -613,6 +717,7 @@ fn osd_window() -> gtk::Window {
 fn dump_one(surface: &str, path: &Path) -> DumpResult {
     let built = build(surface).ok_or("no builder for this surface")?;
     let window = built.window.clone();
+    let scale = built.scale;
     let check = Rc::new(built.check);
     let main_loop = glib::MainLoop::new(None, false);
     let result: Rc<RefCell<Option<DumpResult>>> = Rc::default();
@@ -654,16 +759,15 @@ fn dump_one(surface: &str, path: &Path) -> DumpResult {
                     let path = path.clone();
                     let check = check.clone();
                     glib::idle_add_local_once(move || {
-                        let outcome =
-                            render(&window, &path).and_then(|(w, h, texture)| {
-                                match check.as_ref() {
-                                    Some(check) => check(&texture).map(|note| {
-                                        println!("  check passed: {note}");
-                                        (w, h)
-                                    }),
-                                    None => Ok((w, h)),
-                                }
-                            });
+                        let outcome = render(&window, &path, scale).and_then(|(w, h, texture)| {
+                            match check.as_ref() {
+                                Some(check) => check(&texture).map(|note| {
+                                    println!("  check passed: {note}");
+                                    (w, h)
+                                }),
+                                None => Ok((w, h)),
+                            }
+                        });
                         result.replace(Some(outcome));
                         main_loop.quit();
                     });
@@ -695,17 +799,22 @@ fn dump_one(surface: &str, path: &Path) -> DumpResult {
     result.take().unwrap_or_else(|| Err("no result".into()))
 }
 
-fn render(window: &gtk::Window, path: &Path) -> Result<(i32, i32, gdk::Texture), String> {
+fn render(
+    window: &gtk::Window,
+    path: &Path,
+    scale: f32,
+) -> Result<(i32, i32, gdk::Texture), String> {
     let (w, h) = (window.width(), window.height());
     if w <= 0 || h <= 0 {
         return Err(format!("window has no size ({w}x{h})"));
     }
     let paintable = gtk::WidgetPaintable::new(Some(window));
     let snapshot = gtk::Snapshot::new();
+    snapshot.scale(scale, scale);
     paintable.snapshot(&snapshot, f64::from(w), f64::from(h));
     let node = snapshot.to_node().ok_or("nothing was drawn")?;
     let renderer = window.renderer().ok_or("window has no renderer")?;
-    let viewport = graphene::Rect::new(0.0, 0.0, w as f32, h as f32);
+    let viewport = graphene::Rect::new(0.0, 0.0, w as f32 * scale, h as f32 * scale);
     let texture = renderer.render_texture(&node, Some(&viewport));
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)
