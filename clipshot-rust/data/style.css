@@ -1,0 +1,110 @@
+/* Clipshot style sheet. Tokens follow ui-mockup.html and
+   docs/research/ui-revamp.md section 7, built on libadwaita's variables. */
+
+:root {
+  /* Overlay chrome is always dark so it reads on any screenshot. */
+  --clipshot-osd-bg: rgb(0 0 0 / 80%);
+  --clipshot-osd-fg: rgb(255 255 255 / 92%);
+  --clipshot-osd-hairline: rgb(255 255 255 / 15%);
+  --clipshot-osd-hover: rgb(255 255 255 / 12%);
+  --clipshot-osd-separator: rgb(255 255 255 / 20%);
+  --clipshot-default-chip: rgb(255 255 255 / 78%);
+  --clipshot-default-chip-fg: #1b1b1f;
+  --clipshot-keycap-border: rgb(255 255 255 / 35%);
+
+  /* Selection on the frozen frame. */
+  --clipshot-shade-ready: rgb(0 0 0 / 20%);
+  --clipshot-shade-outside: rgb(0 0 0 / 50%);
+  --clipshot-selection-border: white;
+  --clipshot-selection-outline: rgb(0 0 0 / 50%);
+  --clipshot-handle-ring: rgb(0 0 0 / 35%);
+
+  /* Editor canvas well: the window colour a little darker. */
+  --clipshot-well: color-mix(in srgb, var(--window-bg-color) 94%, black);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --clipshot-well: color-mix(in srgb, var(--window-bg-color) 80%, black);
+  }
+}
+
+/* High contrast (F-04): stronger fill and edge on every custom surface. */
+@media (prefers-contrast: more) {
+  :root {
+    --clipshot-osd-bg: rgb(0 0 0 / 95%);
+    --clipshot-osd-hairline: rgb(255 255 255 / 80%);
+    --clipshot-handle-ring: black;
+  }
+}
+
+/* OSD surfaces: toolbar, pill, hint bar, menu, magnifier caption. */
+.clipshot-osd {
+  background-color: var(--clipshot-osd-bg);
+  color: var(--clipshot-osd-fg);
+  box-shadow: inset 0 0 0 1px var(--clipshot-osd-hairline), 0 2px 8px rgb(0 0 0 / 30%);
+  border-radius: 15px;
+}
+
+.clipshot-toolbar {
+  padding: 12px;
+  border-spacing: 6px;
+}
+
+.clipshot-toolbar button {
+  min-height: 32px;
+  min-width: 32px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-weight: bold;
+  background: none;
+  color: inherit;
+}
+
+.clipshot-toolbar button.image-button {
+  padding: 0;
+}
+
+.clipshot-toolbar button:hover {
+  background-color: var(--clipshot-osd-hover);
+}
+
+/* The default action is a filled light chip: shape and fill, not hue. */
+.clipshot-toolbar button.default {
+  background-color: var(--clipshot-default-chip);
+  color: var(--clipshot-default-chip-fg);
+}
+
+.clipshot-toolbar separator {
+  min-width: 1px;
+  min-height: 20px;
+  margin: 0 2px;
+  background-color: var(--clipshot-osd-separator);
+}
+
+.clipshot-pill {
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 12px;
+  font-weight: bold;
+  font-feature-settings: "tnum";
+}
+
+.clipshot-hint {
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 18px;
+  border-spacing: 18px;
+}
+
+.clipshot-keycap {
+  padding: 1px 6px;
+  min-width: 20px;
+  border-radius: 5px;
+  border: 1px solid var(--clipshot-keycap-border);
+  font-weight: bold;
+}
+
+.clipshot-well {
+  background-color: var(--clipshot-well);
+}

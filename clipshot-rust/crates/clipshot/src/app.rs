@@ -98,6 +98,13 @@ fn startup(app: &adw::Application) {
         log::info!("{message}");
         std::process::exit(1);
     }
+    if let Some(display) = gtk::gdk::Display::default() {
+        crate::ui::init(&display);
+        let missing = crate::ui::missing_icons(&display);
+        if !missing.is_empty() {
+            log::warn!("icons not found: {}", missing.join(", "));
+        }
+    }
     let shared = Rc::new(Shared {
         app: app.downgrade(),
         // One resident process (R1): stay running with no window open.

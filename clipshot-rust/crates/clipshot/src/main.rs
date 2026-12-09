@@ -7,6 +7,7 @@ mod logging;
 mod platform;
 mod save;
 mod settings;
+mod ui;
 
 use gtk::glib;
 

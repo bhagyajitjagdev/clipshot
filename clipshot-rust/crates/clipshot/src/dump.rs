@@ -14,7 +14,7 @@ use gtk::{glib, graphene};
 type DumpResult = Result<(i32, i32), String>;
 
 /// Every surface that can be dumped, in the order `all` writes them.
-const SURFACES: &[&str] = &["test"];
+const SURFACES: &[&str] = &["test", "icons", "osd"];
 
 pub fn run(surface: &str, out: &Path) -> glib::ExitCode {
     if let Err(err) = gtk::init() {
@@ -24,6 +24,14 @@ pub fn run(surface: &str, out: &Path) -> glib::ExitCode {
     if let Err(err) = adw::init() {
         eprintln!("clipshot: cannot initialise libadwaita: {err}");
         return glib::ExitCode::FAILURE;
+    }
+    if let Some(display) = gtk::gdk::Display::default() {
+        crate::ui::init(&display);
+        let missing = crate::ui::missing_icons(&display);
+        if !missing.is_empty() {
+            eprintln!("clipshot: icons not found: {}", missing.join(", "));
+            return glib::ExitCode::FAILURE;
+        }
     }
 
     let jobs: Vec<(&str, PathBuf)> = if surface == "all" {
@@ -65,6 +73,8 @@ pub fn run(surface: &str, out: &Path) -> glib::ExitCode {
 fn build(surface: &str) -> Option<gtk::Window> {
     match surface {
         "test" => Some(test_window()),
+        "icons" => Some(icons_window()),
+        "osd" => Some(osd_window()),
         _ => None,
     }
 }
@@ -86,6 +96,139 @@ fn test_window() -> gtk::Window {
         .content(&view)
         .build()
         .upcast()
+}
+
+/// Every bundled icon at 16 and 32 px, to check they load and recolour.
+fn icons_window() -> gtk::Window {
+    let grid = gtk::FlowBox::builder()
+        .max_children_per_line(8)
+        .selection_mode(gtk::SelectionMode::None)
+        .row_spacing(12)
+        .column_spacing(12)
+        .margin_top(18)
+        .margin_bottom(18)
+        .margin_start(18)
+        .margin_end(18)
+        .build();
+    let mut names: Vec<&str> = clipshot_core::actions::ACTIONS
+        .iter()
+        .filter_map(|a| a.icon)
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    for name in names {
+        let cell = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        row.set_halign(gtk::Align::Center);
+        row.append(&gtk::Image::builder().icon_name(name).pixel_size(16).build());
+        row.append(&gtk::Image::builder().icon_name(name).pixel_size(32).build());
+        cell.append(&row);
+        let label = gtk::Label::new(Some(
+            name.trim_start_matches("clipshot-")
+                .trim_end_matches("-symbolic"),
+        ));
+        label.add_css_class("caption");
+        cell.append(&label);
+        grid.insert(&cell, -1);
+    }
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::new());
+    view.set_content(Some(&grid));
+    adw::Window::builder()
+        .title("Bundled Icons")
+        .default_width(720)
+        .content(&view)
+        .build()
+        .upcast()
+}
+
+/// The overlay's dark chrome over a busy background, drawn with the style
+/// sheet's tokens: toolbar with Copy as the default, size pill, hint bar.
+fn osd_window() -> gtk::Window {
+    use clipshot_core::actions::{Scope, find};
+    let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    toolbar.add_css_class("clipshot-osd");
+    toolbar.add_css_class("clipshot-toolbar");
+    for name in ["copy", "save", "annotate"] {
+        let Some(spec) = find(Scope::Overlay, name) else {
+            continue;
+        };
+        let content = adw::ButtonContent::builder()
+            .icon_name(spec.icon.unwrap_or_default())
+            .label(spec.label)
+            .build();
+        let button = gtk::Button::builder()
+            .child(&content)
+            .tooltip_text(spec.tooltip)
+            .build();
+        if name == "copy" {
+            button.add_css_class("default");
+        }
+        toolbar.append(&button);
+    }
+    toolbar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+    for name in ["more", "cancel"] {
+        let Some(spec) = find(Scope::Overlay, name) else {
+            continue;
+        };
+        let button = gtk::Button::from_icon_name(spec.icon.unwrap_or_default());
+        button.set_tooltip_text(Some(spec.tooltip));
+        toolbar.append(&button);
+    }
+    let pill = gtk::Label::new(Some("560 × 300"));
+    pill.add_css_class("clipshot-osd");
+    pill.add_css_class("clipshot-pill");
+    pill.set_halign(gtk::Align::Start);
+
+    let hint = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    hint.add_css_class("clipshot-osd");
+    hint.add_css_class("clipshot-hint");
+    for (key, text) in [
+        ("Enter", "Copy"),
+        ("Ctrl S", "Save"),
+        ("E", "Annotate"),
+        ("Esc", "Cancel"),
+    ] {
+        let item = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        item.set_valign(gtk::Align::Center);
+        for k in key.split(' ') {
+            let cap = gtk::Label::new(Some(k));
+            cap.add_css_class("clipshot-keycap");
+            item.append(&cap);
+        }
+        item.append(&gtk::Label::new(Some(text)));
+        hint.append(&item);
+    }
+
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 18);
+    column.set_halign(gtk::Align::Center);
+    column.set_valign(gtk::Align::Center);
+    column.append(&pill);
+    column.append(&toolbar);
+    column.append(&hint);
+    let backdrop = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    backdrop.add_css_class("clipshot-dump-backdrop");
+    backdrop.append(&column);
+    column.set_vexpand(true);
+
+    let css = gtk::CssProvider::new();
+    css.load_from_string(
+        ".clipshot-dump-backdrop { background: linear-gradient(135deg, #3d5a98, #241f31 40%, #ffffff 60%, #813d9c); }",
+    );
+    if let Some(display) = gtk::gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &css,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+    gtk::Window::builder()
+        .title("Overlay Chrome")
+        .default_width(720)
+        .default_height(300)
+        .decorated(false)
+        .child(&backdrop)
+        .build()
 }
 
 /// Shows the window, waits for its first frame, renders it and saves a PNG.
