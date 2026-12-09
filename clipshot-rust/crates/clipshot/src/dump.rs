@@ -35,7 +35,11 @@ impl From<gtk::Window> for Built {
 }
 
 /// Every surface that can be dumped, in the order `all` writes them.
-const SURFACES: &[&str] = &["test", "icons", "osd", "overlay-ready"];
+const SURFACES: &[&str] = &["test", "icons", "osd", "overlay-ready", "overlay-selected"];
+
+/// The mockup's "Selected" preset.
+const PRESET_SELECTED: clipshot_core::geometry::Rect =
+    clipshot_core::geometry::Rect::new(600.0, 186.0, 560.0, 300.0);
 
 pub fn run(surface: &str, out: &Path) -> glib::ExitCode {
     if let Err(err) = gtk::init() {
@@ -97,6 +101,9 @@ fn build(surface: &str) -> Option<Built> {
         "icons" => Some(icons_window().into()),
         "osd" => Some(osd_window().into()),
         "overlay-ready" => overlay_surface(|_| {}, Some(check_ready)),
+        "overlay-selected" => {
+            overlay_surface(|st| select(st, PRESET_SELECTED), Some(check_selected))
+        }
         _ => None,
     }
 }
@@ -138,6 +145,18 @@ fn overlay_surface(
         check: check.map(|c| Box::new(c) as Check),
         _keep: Some(Box::new(overlay)),
     })
+}
+
+/// Puts a selection on the overlay by driving the state machine, as a drag
+/// from one corner to the other would.
+fn select(state: &mut crate::overlay::ViewState, r: clipshot_core::geometry::Rect) {
+    use clipshot_core::geometry::Point;
+    use clipshot_core::selection::{Button, Modifiers};
+    let sel = &mut state.selection;
+    sel.press(r.origin(), Button::Primary, Modifiers::NONE, None);
+    sel.motion(Point::new(r.right(), r.bottom()), Modifiers::NONE);
+    sel.release(Point::new(r.right(), r.bottom()), Modifiers::NONE);
+    state.settle();
 }
 
 /// RGBA bytes of a texture.
@@ -185,6 +204,81 @@ fn check_ready(rendered: &gdk::Texture) -> Result<String, String> {
         Err(format!(
             "{wrong} channel values differ by more than 1 (largest {worst})"
         ))
+    }
+}
+
+/// 3.2: border, handles and grips at the mockup's sizes, the selection
+/// itself unshaded and 50% shade outside.
+fn check_selected(rendered: &gdk::Texture) -> Result<String, String> {
+    let fixture = crate::overlay::fixture::frame().ok_or("no fixture")?;
+    let (got, gs) = pixels(rendered);
+    let (want, ws) = pixels(&fixture);
+    let px = |buf: &[u8], stride: usize, x: i32, y: i32| {
+        let i = y as usize * stride + x as usize * 4;
+        [buf[i], buf[i + 1], buf[i + 2]]
+    };
+    let r = PRESET_SELECTED;
+    let (x0, y0, x1, y1) = (r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32);
+    let (cx, cy) = ((x0 + x1) / 2, (y0 + y1) / 2);
+    let mut problems = Vec::new();
+    let mut expect = |name: &str, x: i32, y: i32, test: &dyn Fn([u8; 3]) -> bool| {
+        let p = px(&got, gs, x, y);
+        if !test(p) {
+            problems.push(format!("{name} at ({x}, {y}) is {p:?}"));
+        }
+    };
+    let white = |p: [u8; 3]| p.iter().all(|&c| c >= 250);
+    let shaded = |want: [u8; 3]| {
+        move |p: [u8; 3]| {
+            p.iter()
+                .zip(want)
+                .all(|(&g, w)| g.abs_diff((f32::from(w) * 0.5).round() as u8) <= 1)
+        }
+    };
+    // White border, 2 px inside the edge, away from handles and grips.
+    expect("border top", x0 + 100, y0, &white);
+    expect("border top inner", x0 + 100, y0 + 1, &white);
+    expect("border left", x0, y0 + 100, &white);
+    expect("border right", x1 - 1, y0 + 100, &white);
+    // Inside the border the frame is untouched.
+    let inside = px(&want, ws, x0 + 100, y0 + 3);
+    expect("inside", x0 + 100, y0 + 3, &move |p: [u8; 3]| p == inside);
+    // The dark line outside: half of the 50% shaded frame.
+    let o = px(&want, ws, x0 + 100, y0 - 1);
+    expect("outline", x0 + 100, y0 - 1, &move |p: [u8; 3]| {
+        p.iter()
+            .zip(o)
+            .all(|(&g, w)| g.abs_diff((f32::from(w) * 0.25).round() as u8) <= 2)
+    });
+    // Shade outside, beyond the outline and any handle shadow.
+    let far = px(&want, ws, 100, 600);
+    expect("shade", 100, 600, &shaded(far));
+    // Corner handles: 12 px discs centred on the border midline.
+    for (name, hx, hy) in [
+        ("handle nw", x0 + 1, y0 + 1),
+        ("handle ne", x1 - 1, y0 + 1),
+        ("handle sw", x0 + 1, y1 - 1),
+        ("handle se", x1 - 1, y1 - 1),
+    ] {
+        expect(name, hx, hy, &white);
+        expect(name, hx + 4, hy, &white);
+        expect(name, hx - 4, hy, &white);
+    }
+    // Edge grips: 16x6 bars centred on each edge.
+    for (name, gx, gy) in [("grip n", cx, y0 + 1), ("grip s", cx, y1 - 1)] {
+        expect(name, gx - 7, gy, &white);
+        expect(name, gx + 7, gy, &white);
+        expect(name, gx, gy + 2, &white);
+    }
+    for (name, gx, gy) in [("grip w", x0 + 1, cy), ("grip e", x1 - 1, cy)] {
+        expect(name, gx, gy - 7, &white);
+        expect(name, gx, gy + 7, &white);
+        expect(name, gx + 2, gy, &white);
+    }
+    if problems.is_empty() {
+        Ok("border 2+1 px, four 12 px handles, four 16x6 grips, 50% shade outside".into())
+    } else {
+        Err(problems.join("; "))
     }
 }
 

@@ -9,9 +9,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+use adw::prelude::*;
 use clipshot_core::geometry::{GeometryError, ImageMap, Monitor, PixelRect, Point, Rect};
 use clipshot_core::selection::{self, Button, Key, Modifiers, Outcome, Selection};
-use gtk::prelude::*;
 use gtk::{gdk, glib, graphene, gsk};
 
 use canvas::Canvas;
@@ -51,6 +51,25 @@ struct View {
 pub struct ViewState {
     pub selection: Selection,
     pub pointer: Option<Point>,
+    /// 0 shows the Ready shade, 1 the shade outside a selection; animated
+    /// between the two (OV-03).
+    pub shade: f64,
+}
+
+impl ViewState {
+    /// Where the shade animation is heading.
+    fn shade_target(&self) -> f64 {
+        if self.selection.state() == selection::State::Ready {
+            0.0
+        } else {
+            1.0
+        }
+    }
+
+    /// Jumps the animations to their end, for UI dumps.
+    pub fn settle(&mut self) {
+        self.shade = self.shade_target();
+    }
 }
 
 struct Inner {
@@ -148,10 +167,13 @@ fn build_view(
     if options.full_screen {
         selection = Selection::new_full(bounds);
     }
-    let state = Rc::new(RefCell::new(ViewState {
+    let mut view_state = ViewState {
         selection,
         pointer: None,
-    }));
+        shade: 0.0,
+    };
+    view_state.settle();
+    let state = Rc::new(RefCell::new(view_state));
 
     // Where the whole frame lies relative to this monitor, in logical pixels.
     let layout = inner.map.layout();
@@ -203,13 +225,17 @@ fn install_input(
     let handle = {
         let weak = weak.clone();
         let canvas = canvas.clone();
+        let state_for_handle = Rc::clone(state);
         move |outcome: Outcome| {
             let Some(inner) = weak.upgrade() else {
                 return;
             };
             match outcome {
                 Outcome::Ignored => {}
-                Outcome::Changed => canvas.queue_draw(),
+                Outcome::Changed => {
+                    animate_shade(&canvas, &state_for_handle);
+                    canvas.queue_draw();
+                }
                 Outcome::Cancelled => finish(&inner, Event::Cancelled),
                 Outcome::Run(action) => {
                     let views = inner.views.borrow();
@@ -309,7 +335,12 @@ fn install_input(
         let state = Rc::clone(state);
         let canvas = canvas.clone();
         motion.connect_motion(move |_, x, y| {
-            state.borrow_mut().pointer = Some(Point::new(x, y));
+            let p = Point::new(x, y);
+            let mut st = state.borrow_mut();
+            st.pointer = Some(p);
+            let zone = st.selection.zone_at(p);
+            drop(st);
+            canvas.set_cursor_from_name(Some(zone.cursor_name()));
             canvas.queue_draw();
         });
     }
@@ -353,6 +384,34 @@ fn install_input(
     window.add_controller(keys);
 }
 
+/// Cross-fades the shade towards its target over 150 ms (instant with
+/// animations off or reduced motion).
+fn animate_shade(canvas: &Canvas, state: &Rc<RefCell<ViewState>>) {
+    let (from, to) = {
+        let st = state.borrow();
+        (st.shade, st.shade_target())
+    };
+    if (from - to).abs() < f64::EPSILON {
+        return;
+    }
+    let duration = crate::ui::motion::duration(canvas, 150, 0);
+    if duration == 0 {
+        state.borrow_mut().shade = to;
+        return;
+    }
+    let target = {
+        let state = Rc::clone(state);
+        let canvas = canvas.clone();
+        adw::CallbackAnimationTarget::new(move |value| {
+            state.borrow_mut().shade = value;
+            canvas.queue_draw();
+        })
+    };
+    let animation = adw::TimedAnimation::new(canvas, from, to, duration, target);
+    animation.set_easing(adw::Easing::EaseOutCubic);
+    animation.play();
+}
+
 fn modifiers(state: gdk::ModifierType) -> Modifiers {
     Modifiers {
         shift: state.contains(gdk::ModifierType::SHIFT_MASK),
@@ -390,10 +449,26 @@ fn close_windows(inner: &Rc<Inner>) {
     }
 }
 
-const SHADE_READY: gdk::RGBA = gdk::RGBA::new(0.0, 0.0, 0.0, 0.2);
-const SHADE_OUTSIDE: gdk::RGBA = gdk::RGBA::new(0.0, 0.0, 0.0, 0.5);
+const WHITE: gdk::RGBA = gdk::RGBA::new(1.0, 1.0, 1.0, 1.0);
+/// Dark line outside the white border (OV-04).
+const OUTLINE: gdk::RGBA = gdk::RGBA::new(0.0, 0.0, 0.0, 0.5);
+/// Ring around handles and grips.
+const RING: gdk::RGBA = gdk::RGBA::new(0.0, 0.0, 0.0, 0.35);
+const HANDLE_SHADOW: gdk::RGBA = gdk::RGBA::new(0.0, 0.0, 0.0, 0.5);
+/// Visual size of a corner handle (its hit target is 24 px).
+const HANDLE: f32 = 12.0;
+/// Edge grips are drawn on edges at least this long (OV-06).
+const GRIP_MIN_EDGE: f64 = 64.0;
+/// Below this size handles move outside the corners so they do not cover
+/// the content.
+const SMALL: f64 = 48.0;
 
-/// Draws one monitor's view: its slice of the frame, then the shade.
+fn rect(r: Rect) -> graphene::Rect {
+    graphene::Rect::new(r.x as f32, r.y as f32, r.w as f32, r.h as f32)
+}
+
+/// Draws one monitor's view: its slice of the frame, the shade, then the
+/// selection with its border, handles and grips.
 fn paint(
     s: &gtk::Snapshot,
     frame: &gdk::Texture,
@@ -407,25 +482,108 @@ fn paint(
     // Nearest-neighbour, so on a monitor at the image scale each image pixel
     // lands on one device pixel (C1, C2).
     s.append_scaled_texture(frame, gsk::ScalingFilter::Nearest, &frame_bounds);
-    match state
+
+    let selection = state
         .selection
         .rect()
-        .filter(|_| state.selection.state() != selection::State::Ready)
-    {
-        None => s.append_color(&SHADE_READY, &all),
-        Some(r) => {
-            let (x0, y0, x1, y1) = (r.x as f32, r.y as f32, r.right() as f32, r.bottom() as f32);
-            for band in [
-                graphene::Rect::new(0.0, 0.0, w, y0),
-                graphene::Rect::new(0.0, y1, w, h - y1),
-                graphene::Rect::new(0.0, y0, x0, y1 - y0),
-                graphene::Rect::new(x1, y0, w - x1, y1 - y0),
-            ] {
-                if band.width() > 0.0 && band.height() > 0.0 {
-                    s.append_color(&SHADE_OUTSIDE, &band);
-                }
+        .filter(|_| state.selection.state() != selection::State::Ready);
+    // Shade: 20% everywhere when ready, 50% outside the selection, cross-faded.
+    let t = state.shade.clamp(0.0, 1.0) as f32;
+    if t < 1.0 {
+        s.append_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.2 * (1.0 - t)), &all);
+    }
+    if let Some(r) = selection.filter(|_| t > 0.0) {
+        let shade = gdk::RGBA::new(0.0, 0.0, 0.0, 0.5 * t);
+        let (x0, y0, x1, y1) = (r.x as f32, r.y as f32, r.right() as f32, r.bottom() as f32);
+        for band in [
+            graphene::Rect::new(0.0, 0.0, w, y0),
+            graphene::Rect::new(0.0, y1, w, h - y1),
+            graphene::Rect::new(0.0, y0, x0, y1 - y0),
+            graphene::Rect::new(x1, y0, w - x1, y1 - y0),
+        ] {
+            if band.width() > 0.0 && band.height() > 0.0 {
+                s.append_color(&shade, &band);
             }
         }
     }
+    if let Some(r) = selection {
+        paint_selection(s, r);
+    }
+    s.pop();
+}
+
+/// Border: 2 px white inside the selection and a 1 px dark line outside it,
+/// so one of the two shows on any content (OV-04). Then the handles and
+/// grips (OV-05, OV-06).
+fn paint_selection(s: &gtk::Snapshot, r: Rect) {
+    let outer = gsk::RoundedRect::from_rect(rect(r.inflate(1.0)), 0.0);
+    s.append_border(&outer, &[1.0; 4], &[OUTLINE; 4]);
+    let inner = gsk::RoundedRect::from_rect(rect(r), 0.0);
+    s.append_border(&inner, &[2.0; 4], &[WHITE; 4]);
+
+    // Handle centres sit on the white border's midline, or outside the
+    // corners for a small selection.
+    let out = if r.w < SMALL || r.h < SMALL {
+        -6.0
+    } else {
+        1.0
+    };
+    let corners = [
+        (r.x + out, r.y + out),
+        (r.right() - out, r.y + out),
+        (r.x + out, r.bottom() - out),
+        (r.right() - out, r.bottom() - out),
+    ];
+    for (cx, cy) in corners {
+        let disc = graphene::Rect::new(
+            cx as f32 - HANDLE / 2.0,
+            cy as f32 - HANDLE / 2.0,
+            HANDLE,
+            HANDLE,
+        );
+        knob(s, disc, HANDLE / 2.0, true);
+    }
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    if r.w >= GRIP_MIN_EDGE {
+        for y in [r.y + 1.0, r.bottom() - 1.0] {
+            knob(
+                s,
+                graphene::Rect::new(cx as f32 - 8.0, y as f32 - 3.0, 16.0, 6.0),
+                3.0,
+                false,
+            );
+        }
+    }
+    if r.h >= GRIP_MIN_EDGE {
+        for x in [r.x + 1.0, r.right() - 1.0] {
+            knob(
+                s,
+                graphene::Rect::new(x as f32 - 3.0, cy as f32 - 8.0, 6.0, 16.0),
+                3.0,
+                false,
+            );
+        }
+    }
+}
+
+/// A white handle or grip with a thin dark ring, and a soft shadow for
+/// handles.
+fn knob(s: &gtk::Snapshot, bounds: graphene::Rect, radius: f32, shadow: bool) {
+    let shape = gsk::RoundedRect::from_rect(bounds, radius);
+    if shadow {
+        s.append_outset_shadow(&shape, &HANDLE_SHADOW, 0.0, 1.0, 0.0, 4.0);
+    }
+    let ring = gsk::RoundedRect::from_rect(
+        graphene::Rect::new(
+            bounds.x() - 1.0,
+            bounds.y() - 1.0,
+            bounds.width() + 2.0,
+            bounds.height() + 2.0,
+        ),
+        radius + 1.0,
+    );
+    s.append_border(&ring, &[1.0; 4], &[RING; 4]);
+    s.push_rounded_clip(&shape);
+    s.append_color(&WHITE, &bounds);
     s.pop();
 }
