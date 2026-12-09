@@ -57,8 +57,9 @@ pub enum Event {
     /// Run an action on a selection (global logical coordinates).
     Run {
         action: Action,
-        #[allow(dead_code, reason = "remembered for the ghost outline in task 3.9")]
         selection: Rect,
+        /// The monitor the selection is on.
+        connector: String,
         /// The selected pixels.
         image: Option<gdk::Texture>,
         /// The overlay window, still open and focused while this event is
@@ -80,6 +81,12 @@ pub struct Options {
     pub default_action: DefaultAction,
     /// Show the hint bar (first captures, or the Show Hints preference).
     pub hints: bool,
+    /// Run the default action as soon as a drawn selection is released;
+    /// Ctrl on release keeps the toolbar (PC-03).
+    pub capture_on_release: bool,
+    /// The previous selection (connector, global logical rectangle), shown
+    /// as an outline that Enter reuses (OV-27).
+    pub ghost: Option<(String, Rect)>,
 }
 
 impl Default for Options {
@@ -92,6 +99,8 @@ impl Default for Options {
             guides: true,
             default_action: DefaultAction::Copy,
             hints: true,
+            capture_on_release: false,
+            ghost: None,
         }
     }
 }
@@ -369,11 +378,16 @@ fn build_view(
     options: &Options,
 ) -> View {
     let bounds = Rect::new(0.0, 0.0, monitor.logical.w, monitor.logical.h);
-    let selection = if options.full_screen {
+    let mut selection = if options.full_screen {
         Selection::new_full(bounds)
     } else {
         Selection::new(bounds)
     };
+    if let Some((connector, r)) = &options.ghost
+        && *connector == monitor.connector
+    {
+        selection.set_ghost(Some(r.translate(-monitor.logical.x, -monitor.logical.y)));
+    }
     let mut view_state = ViewState {
         selection,
         pointer: None,
@@ -436,7 +450,15 @@ fn build_view(
     if let Some(app) = &options.app {
         window.set_application(Some(app));
     }
-    install_input(inner, index, &window, &root, &canvas, &state);
+    install_input(
+        inner,
+        index,
+        &window,
+        &root,
+        &canvas,
+        &state,
+        options.capture_on_release,
+    );
     // Widgets measure correctly only once styled, so place the chrome again
     // when the window is shown.
     {
@@ -465,6 +487,7 @@ fn install_input(
     root: &gtk::Overlay,
     canvas: &Canvas,
     state: &Rc<RefCell<ViewState>>,
+    capture_on_release: bool,
 ) {
     let weak: Weak<Inner> = Rc::downgrade(inner);
     let handle = {
@@ -540,16 +563,28 @@ fn install_input(
     {
         let state = Rc::clone(state);
         let handle = Rc::clone(&handle);
+        let weak_release = weak.clone();
         drag.connect_drag_end(move |g, dx, dy| {
             let Some((x, y)) = g.start_point() else {
                 return;
             };
             let mods = modifiers(g.current_event_state());
-            let out = state
-                .borrow_mut()
-                .selection
-                .release(Point::new(x + dx, y + dy), mods);
+            let mut st = state.borrow_mut();
+            let was_drawing = st.selection.state() == selection::State::Drawing;
+            let out = st.selection.release(Point::new(x + dx, y + dy), mods);
+            let selected = st.selection.state() == selection::State::Selected;
+            drop(st);
             handle(out);
+            // Capture on release: a freshly drawn selection runs the default
+            // action at once, unless Ctrl is held (PC-03).
+            if capture_on_release
+                && was_drawing
+                && selected
+                && !mods.ctrl
+                && let Some(inner) = weak_release.upgrade()
+            {
+                run(&inner, index, Action::Default);
+            }
         });
     }
     root.add_controller(drag);
@@ -778,7 +813,7 @@ fn run(inner: &Rc<Inner>, index: usize, action: Action) {
     if inner.finishing.replace(true) {
         return;
     }
-    let (global, crop, window, canvas, state) = {
+    let (global, crop, window, canvas, state, connector) = {
         let views = inner.views.borrow();
         let Some(view) = views.get(index) else {
             return;
@@ -795,12 +830,14 @@ fn run(inner: &Rc<Inner>, index: usize, action: Action) {
             view.window.clone(),
             view.canvas.clone(),
             Rc::clone(&view.state),
+            view.scene.monitor.connector.clone(),
         )
     };
     let image = crop.and_then(|c| selected_pixels(inner, c));
     let event = Event::Run {
         action,
         selection: global,
+        connector,
         image,
         window,
     };

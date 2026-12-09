@@ -148,6 +148,25 @@ impl Settings {
         }
     }
 
+    /// The previous capture's selection: monitor connector and rectangle in
+    /// global logical coordinates (CF-08, OV-27).
+    pub fn last_selection(&self) -> Option<(String, clipshot_core::geometry::Rect)> {
+        let v = self.inner.as_ref()?.value("last-selection");
+        let (connector, x, y, w, h) = v.get::<(String, f64, f64, f64, f64)>()?;
+        (w > 0.0 && h > 0.0).then(|| (connector, clipshot_core::geometry::Rect::new(x, y, w, h)))
+    }
+
+    pub fn set_last_selection(&self, connector: &str, r: clipshot_core::geometry::Rect) {
+        if let Some(s) = &self.inner
+            && let Err(err) = s.set_value(
+                "last-selection",
+                &(connector, r.x, r.y, r.w, r.h).to_variant(),
+            )
+        {
+            log::warn!("cannot set last-selection: {err}");
+        }
+    }
+
     /// The value for the `%i` token: increments and returns.
     pub fn next_file_counter(&self) -> u64 {
         let next = self.int("file-counter").saturating_add(1);

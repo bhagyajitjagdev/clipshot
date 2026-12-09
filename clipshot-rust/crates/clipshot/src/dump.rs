@@ -47,6 +47,7 @@ const SURFACES: &[&str] = &[
     "overlay-full",
     "overlay-more",
     "overlay-sheet",
+    "overlay-ghost",
 ];
 
 /// The mockup's "Near the bottom edge" preset, and the whole screen.
@@ -130,6 +131,9 @@ fn build(surface: &str) -> Option<Built> {
             })),
         ),
         "overlay-sheet" => overlay_surface(|st| st.sheet_open = true, None),
+        "overlay-ghost" => {
+            overlay_surface(|st| st.selection.set_ghost(Some(PRESET_SELECTED)), None)
+        }
         "overlay-selected" => overlay_surface(
             |st| select(st, PRESET_SELECTED),
             Some(Box::new(|o, t| {

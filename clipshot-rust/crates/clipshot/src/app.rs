@@ -53,6 +53,8 @@ pub struct Shared {
     capturing: std::cell::Cell<bool>,
     /// The open overlay, kept alive until it reports back.
     overlay: RefCell<Option<crate::overlay::Overlay>>,
+    /// A delayed capture waiting to start (CF-06).
+    pending_delay: RefCell<Option<glib::SourceId>>,
     /// Activation token from the last shortcut press; the window opened in
     /// response presents with it to get focus (taken by the overlay).
     activation_token: RefCell<Option<String>>,
@@ -118,6 +120,7 @@ fn startup(app: &adw::Application) {
         activation_token: RefCell::new(None),
         capturing: std::cell::Cell::new(false),
         overlay: RefCell::new(None),
+        pending_delay: RefCell::new(None),
     });
     shared.settings.import_old_config_once();
     platform::shortcuts::start(&shared);
@@ -134,8 +137,8 @@ fn install_actions(app: &adw::Application, shared: &Rc<Shared>) {
     app.add_action_entries([
         entry(action::CAPTURE_REGION, capture_region),
         entry(action::CAPTURE_SCREEN, capture_screen),
-        entry(action::CAPTURE_DELAY, |_| {
-            not_built_yet(action::CAPTURE_DELAY, "task 3.9")
+        entry(action::CAPTURE_DELAY, |shared| {
+            start_delayed(shared, false, 3)
         }),
         entry(action::SHOW_HISTORY, |_| {
             not_built_yet(action::SHOW_HISTORY, "Phase 5")
@@ -148,9 +151,7 @@ fn install_actions(app: &adw::Application, shared: &Rc<Shared>) {
             not_built_yet(action::ANNOTATE_LAST, "Phase 4")
         }),
         entry(action::SAVE_LAST, save_last),
-        entry(action::CANCEL_DELAY, |_| {
-            not_built_yet(action::CANCEL_DELAY, "task 3.9")
-        }),
+        entry(action::CANCEL_DELAY, cancel_delay),
     ]);
     let with_string = |name: &'static str, run: fn(&Rc<Shared>, String)| {
         let shared = Rc::clone(shared);
@@ -232,6 +233,12 @@ fn open_overlay(shared: &Rc<Shared>, frame: Rc<Frame>, full_screen: bool) {
         guides: shared.settings.crosshair_guides(),
         default_action: shared.settings.default_action(),
         hints: shared.settings.show_hints(),
+        capture_on_release: shared.settings.capture_on_release(),
+        ghost: shared
+            .settings
+            .remember_last_selection()
+            .then(|| shared.settings.last_selection())
+            .flatten(),
     };
     let on_event = {
         let shared = Rc::downgrade(shared);
@@ -273,11 +280,13 @@ fn overlay_finished(shared: &Rc<Shared>, frame: Rc<Frame>, event: crate::overlay
         }
         crate::overlay::Event::Run {
             action,
+            selection,
+            connector,
             image,
             window,
-            ..
         } => {
             shared.last_frame.replace(Some(Rc::clone(&frame)));
+            shared.settings.set_last_selection(&connector, selection);
             match image {
                 Some(image) => flow::run_overlay(shared, action, image, &window),
                 None => {
@@ -298,12 +307,61 @@ fn overlay_finished(shared: &Rc<Shared>, frame: Rc<Frame>, event: crate::overlay
 /// Captures and opens the overlay with the whole monitor already selected
 /// and the toolbar inside its bottom edge; no timer, no menu (OV-17, C7).
 fn capture_screen(shared: &Rc<Shared>) {
-    start_capture(shared, true);
+    match shared.settings.delay_seconds() {
+        0 => start_capture(shared, true),
+        n => start_delayed(shared, true, n),
+    }
 }
 
 /// Captures and opens the overlay to select a region.
 fn capture_region(shared: &Rc<Shared>) {
-    start_capture(shared, false);
+    match shared.settings.delay_seconds() {
+        0 => start_capture(shared, false),
+        n => start_delayed(shared, false, n),
+    }
+}
+
+/// Waits `seconds`, showing "Capturing in N Seconds" with Cancel, then
+/// captures. The notification is withdrawn shortly before, so its banner
+/// is gone from the screen when the capture is taken (CF-06, NT-08).
+fn start_delayed(shared: &Rc<Shared>, full_screen: bool, seconds: u32) {
+    if shared.pending_delay.borrow().is_some() || shared.overlay.borrow().is_some() {
+        log::info!("a capture is already pending; ignoring the request");
+        return;
+    }
+    if let Some(app) = shared.app() {
+        notify::countdown(&app, seconds);
+    }
+    let total = std::time::Duration::from_secs(u64::from(seconds));
+    let clear = total.saturating_sub(std::time::Duration::from_millis(600));
+    let weak = Rc::downgrade(shared);
+    glib::timeout_add_local_once(clear, move || {
+        if let Some(shared) = weak.upgrade()
+            && shared.pending_delay.borrow().is_some()
+            && let Some(app) = shared.app()
+        {
+            app.withdraw_notification(notify::CAPTURE_ID);
+        }
+    });
+    let weak = Rc::downgrade(shared);
+    let id = glib::timeout_add_local_once(total, move || {
+        if let Some(shared) = weak.upgrade() {
+            shared.pending_delay.take();
+            start_capture(&shared, full_screen);
+        }
+    });
+    shared.pending_delay.replace(Some(id));
+}
+
+/// The countdown notification's Cancel button.
+fn cancel_delay(shared: &Rc<Shared>) {
+    if let Some(id) = shared.pending_delay.take() {
+        id.remove();
+        log::info!("delayed capture cancelled");
+    }
+    if let Some(app) = shared.app() {
+        app.withdraw_notification(notify::CAPTURE_ID);
+    }
 }
 
 fn start_capture(shared: &Rc<Shared>, full_screen: bool) {

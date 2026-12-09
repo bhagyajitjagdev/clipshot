@@ -97,6 +97,14 @@ pub fn paint(s: &gtk::Snapshot, scene: &Scene, state: &ViewState, w: f32, h: f32
         }
         paint_selection(s, r);
     }
+    // The previous selection, as a two-tone dashed outline (OV-27).
+    if let Some(g) = state
+        .selection
+        .ghost()
+        .filter(|_| state.selection.state() == selection::State::Ready)
+    {
+        paint_ghost(s, g);
+    }
     if let Some(p) = state.pointer.filter(|_| state.guides_visible()) {
         paint_guides(s, p, w, h);
     }
@@ -204,6 +212,52 @@ fn paint_guides(s: &gtk::Snapshot, p: Point, w: f32, h: f32) {
         &graphene::Point::new(x, 8.0),
         &stops,
     );
+}
+
+/// A dashed outline in the guides' white and dark, 1 px wide.
+fn paint_ghost(s: &gtk::Snapshot, r: Rect) {
+    let stops = [
+        gsk::ColorStop::new(0.0, WHITE),
+        gsk::ColorStop::new(0.5, WHITE),
+        gsk::ColorStop::new(0.5, GUIDE_DARK),
+        gsk::ColorStop::new(1.0, GUIDE_DARK),
+    ];
+    let (x0, y0, x1, y1) = (
+        r.x as f32,
+        r.y as f32,
+        r.right() as f32 - 1.0,
+        r.bottom() as f32 - 1.0,
+    );
+    let (w, h) = (r.w as f32, r.h as f32);
+    for (bounds, start, end) in [
+        (
+            graphene::Rect::new(x0, y0, w, 1.0),
+            (x0, y0),
+            (x0 + 8.0, y0),
+        ),
+        (
+            graphene::Rect::new(x0, y1, w, 1.0),
+            (x0, y1),
+            (x0 + 8.0, y1),
+        ),
+        (
+            graphene::Rect::new(x0, y0, 1.0, h),
+            (x0, y0),
+            (x0, y0 + 8.0),
+        ),
+        (
+            graphene::Rect::new(x1, y0, 1.0, h),
+            (x1, y0),
+            (x1, y0 + 8.0),
+        ),
+    ] {
+        s.append_repeating_linear_gradient(
+            &bounds,
+            &graphene::Point::new(start.0, start.1),
+            &graphene::Point::new(end.0, end.1),
+            &stops,
+        );
+    }
 }
 
 /// 8x nearest-neighbour view of the frame around the pointer, with a pixel
