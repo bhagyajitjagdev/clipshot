@@ -62,12 +62,13 @@ pub struct Report {
 }
 
 /// The cheat sheet: the overlay's whole key map (OV-21).
-const SHEET: [(&str, &str); 19] = [
+const SHEET: [(&str, &str); 20] = [
     ("Drag", "Draw a selection"),
     ("Drag inside, on a handle", "Move, resize"),
     ("Shift while drawing", "Square"),
-    ("Ctrl on release", "Keep the toolbar"),
+    ("Ctrl while drawing", "From the centre"),
     ("Space while drawing", "Move the selection"),
+    ("Alt on release", "Keep the toolbar (Capture on Release)"),
     ("Arrows, Shift+Arrows", "Nudge 1 px, 10 px"),
     ("Ctrl+Arrows", "Resize"),
     ("Enter", "Default action"),

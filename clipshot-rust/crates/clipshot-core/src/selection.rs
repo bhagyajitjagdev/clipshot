@@ -590,14 +590,22 @@ impl Selection {
         (anchor.offset(dx, dy), corner.offset(dx, dy))
     }
 
-    /// The rectangle being drawn: Shift makes it square. Never leaves the
-    /// monitor.
+    /// The rectangle being drawn: Shift makes it square, Ctrl grows it from
+    /// the starting point as its centre. Never leaves the monitor.
     fn draw_rect(&self, anchor: Point, corner: Point, mods: Modifiers) -> Rect {
         let b = self.bounds;
         let dx = corner.x - anchor.x;
         let dy = corner.y - anchor.y;
-        // Ctrl does not change the shape while drawing: it is kept for
-        // "hold Ctrl on release to keep the toolbar" (owner, 2026-12-09).
+        if mods.ctrl {
+            let room_x = (anchor.x - b.x).min(b.right() - anchor.x);
+            let room_y = (anchor.y - b.y).min(b.bottom() - anchor.y);
+            let (mut hx, mut hy) = (dx.abs().min(room_x), dy.abs().min(room_y));
+            if mods.shift {
+                let side = dx.abs().max(dy.abs()).min(room_x).min(room_y);
+                (hx, hy) = (side, side);
+            }
+            return Rect::new(anchor.x - hx, anchor.y - hy, 2.0 * hx, 2.0 * hy);
+        }
         if mods.shift {
             let room_x = if dx >= 0.0 {
                 b.right() - anchor.x
@@ -894,15 +902,14 @@ mod tests {
     }
 
     #[test]
-    fn shift_draws_a_square_and_ctrl_leaves_the_shape_alone() {
+    fn shift_draws_a_square_and_ctrl_draws_from_the_centre() {
         let mut s = Selection::new(B);
         drag(&mut s, pt(100.0, 100.0), pt(300.0, 150.0), Modifiers::SHIFT);
         assert_eq!(s.rect(), Some(Rect::new(100.0, 100.0, 200.0, 200.0)));
 
-        // Ctrl is for keeping the toolbar on release; the drag is unchanged.
         let mut s = Selection::new(B);
         drag(&mut s, pt(400.0, 300.0), pt(450.0, 320.0), Modifiers::CTRL);
-        assert_eq!(s.rect(), Some(Rect::new(400.0, 300.0, 50.0, 20.0)));
+        assert_eq!(s.rect(), Some(Rect::new(350.0, 280.0, 100.0, 40.0)));
 
         // A square that would leave the screen stops at the edge.
         let mut s = Selection::new(B);

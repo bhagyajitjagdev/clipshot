@@ -82,7 +82,8 @@ pub struct Options {
     /// Show the hint bar (first captures, or the Show Hints preference).
     pub hints: bool,
     /// Run the default action as soon as a drawn selection is released;
-    /// Ctrl on release keeps the toolbar (PC-03).
+    /// Alt on release keeps the toolbar (PC-03). Not Ctrl, which draws from
+    /// the centre, nor Super, GNOME's window-drag modifier.
     pub capture_on_release: bool,
     /// The previous selection (connector, global logical rectangle), shown
     /// as an outline that Enter reuses (OV-27).
@@ -610,7 +611,9 @@ fn install_input(
             let Some((x, y)) = g.start_point() else {
                 return;
             };
-            let mods = modifiers(g.current_event_state());
+            let event_state = g.current_event_state();
+            let mods = modifiers(event_state);
+            let keep_toolbar = event_state.contains(gdk::ModifierType::ALT_MASK);
             let mut st = state.borrow_mut();
             let was_drawing = st.selection.state() == selection::State::Drawing;
             let out = st.selection.release(Point::new(x + dx, y + dy), mods);
@@ -618,11 +621,11 @@ fn install_input(
             drop(st);
             handle(out);
             // Capture on release: a freshly drawn selection runs the default
-            // action at once, unless Ctrl is held (PC-03).
+            // action at once, unless Alt is held (PC-03).
             if capture_on_release
                 && was_drawing
                 && selected
-                && !mods.ctrl
+                && !keep_toolbar
                 && let Some(inner) = weak_release.upgrade()
             {
                 run(&inner, index, Action::Default);
