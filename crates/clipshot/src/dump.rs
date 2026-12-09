@@ -99,6 +99,14 @@ pub fn run(surface: &str, out: &Path) -> glib::ExitCode {
         eprintln!("clipshot: cannot initialise libadwaita: {err}");
         return glib::ExitCode::FAILURE;
     }
+    // CLIPSHOT_DUMP_TEXT_SCALE=1.5 renders as with Large Text (F-10).
+    if let Some(factor) = std::env::var("CLIPSHOT_DUMP_TEXT_SCALE")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        && let Some(settings) = gtk::Settings::default()
+    {
+        settings.set_gtk_xft_dpi((96.0 * factor * 1024.0) as i32);
+    }
     if let Some(display) = gtk::gdk::Display::default() {
         crate::ui::init(&display);
         let missing = crate::ui::missing_icons(&display);
