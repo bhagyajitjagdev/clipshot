@@ -61,7 +61,6 @@ pub struct Report {
 }
 
 struct ToolButton {
-    #[allow(dead_code, reason = "Tab focuses it from task 3.5")]
     button: gtk::Button,
     content: Option<adw::ButtonContent>,
     label: &'static str,
@@ -316,7 +315,6 @@ impl Chrome {
     }
 
     /// The first toolbar button, to focus with Tab.
-    #[allow(dead_code, reason = "Tab focuses it from task 3.5")]
     pub fn first_button(&self) -> Option<&gtk::Button> {
         self.buttons.first().map(|b| &b.button)
     }

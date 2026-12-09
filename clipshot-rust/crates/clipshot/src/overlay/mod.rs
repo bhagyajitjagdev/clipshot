@@ -543,10 +543,29 @@ fn install_input(
         let state = Rc::clone(state);
         let handle = Rc::clone(&handle);
         let redraw = Rc::clone(&redraw);
+        let weak_keys = weak.clone();
         keys.connect_key_pressed(move |_, keyval, _, mods| {
             if matches!(keyval, gdk::Key::Shift_L | gdk::Key::Shift_R) {
                 state.borrow_mut().shift_held = true;
                 redraw();
+                return glib::Propagation::Proceed;
+            }
+            // Tab moves focus into the toolbar; GTK then moves between its
+            // buttons and Space or Enter presses the focused one (OV-13).
+            if matches!(
+                keyval,
+                gdk::Key::Tab | gdk::Key::ISO_Left_Tab | gdk::Key::KP_Tab
+            ) && state.borrow().selection.state() == selection::State::Selected
+            {
+                if let Some(inner) = weak_keys.upgrade()
+                    && let Some(view) = inner.views.borrow().get(index)
+                    && let Some(button) = view.chrome.first_button()
+                    && !GtkWindowExt::focus(&view.window)
+                        .is_some_and(|f| f.is_ancestor(&view.chrome.layer))
+                {
+                    button.grab_focus();
+                    return glib::Propagation::Stop;
+                }
                 return glib::Propagation::Proceed;
             }
             let Some(key) = key(keyval) else {
