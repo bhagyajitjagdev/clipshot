@@ -19,10 +19,24 @@ SCHEMA_DIR    := $(DATA_HOME)/glib-2.0/schemas
 RELOAD_BUS = gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
 	--method org.freedesktop.DBus.ReloadConfig >/dev/null
 
+# The daily build: release application ID, installed under PREFIX.
+PREFIX ?= $(HOME)/.local
+RELEASE_ID   := io.github.bhagyajitjagdev.Clipshot
+RELEASE_PATH := /io/github/bhagyajitjagdev/Clipshot/
+BINDIR       := $(PREFIX)/bin
+DATADIR      := $(PREFIX)/share
+REL_BIN      := $(BINDIR)/clipshot
+REL_DESKTOP  := $(DATADIR)/applications/$(RELEASE_ID).desktop
+REL_SERVICE  := $(DATADIR)/dbus-1/services/$(RELEASE_ID).service
+REL_SCHEMA_DIR := $(DATADIR)/glib-2.0/schemas
+REL_SCHEMA   := $(REL_SCHEMA_DIR)/$(RELEASE_ID).gschema.xml
+REL_ICON     := $(DATADIR)/icons/hicolor/scalable/apps/$(RELEASE_ID).svg
+AUTOSTART    := $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/autostart/$(RELEASE_ID).desktop
+
 # Fill a template: $(call fill,template,app-id,name,binary,schema-path)
 fill = sed -e 's|@APP_ID@|$(2)|g' -e 's|@NAME@|$(3)|g' -e 's|@BINARY@|$(4)|g' -e 's|@SCHEMA_PATH@|$(5)|g' $(1)
 
-.PHONY: build gate schema dev-install dev-uninstall ui-dump
+.PHONY: build gate schema dev-install dev-uninstall ui-dump install uninstall install-autostart
 
 build:
 	cd "$(ROOT)" && cargo build -p clipshot
@@ -65,4 +79,38 @@ dev-uninstall:
 	  fi; \
 	fi
 	-@rmdir --ignore-fail-on-non-empty "$(dir $(DEVEL_SERVICE))" "$(DATA_HOME)/dbus-1" 2>/dev/null
+	@$(RELOAD_BUS)
+
+# Installs the daily build (release ID, Super+U and Super+I) under PREFIX.
+# A running copy keeps the old binary until it is restarted.
+install:
+	cd "$(ROOT)" && CLIPSHOT_PROFILE=release cargo build --release -p clipshot
+	install -Dm755 "$(ROOT)/target/release/clipshot" "$(REL_BIN)"
+	install -d "$(dir $(REL_DESKTOP))" "$(dir $(REL_SERVICE))" "$(REL_SCHEMA_DIR)" "$(dir $(REL_ICON))"
+	$(call fill,"$(ROOT)/data/clipshot.desktop.in",$(RELEASE_ID),Clipshot,$(REL_BIN),) > "$(REL_DESKTOP)"
+	$(call fill,"$(ROOT)/data/clipshot.service.in",$(RELEASE_ID),Clipshot,$(REL_BIN),) > "$(REL_SERVICE)"
+	$(call fill,"$(ROOT)/data/clipshot.gschema.xml.in",$(RELEASE_ID),,,$(RELEASE_PATH)) > "$(REL_SCHEMA)"
+	install -m 644 "$(ROOT)/data/icons/clipshot.svg" "$(REL_ICON)"
+	desktop-file-validate "$(REL_DESKTOP)"
+	glib-compile-schemas --strict "$(REL_SCHEMA_DIR)"
+	@$(RELOAD_BUS)
+
+# Starts the daily build at login, quietly in the background, so its
+# global shortcuts work. Phase 5's Start at Login switch manages this file.
+install-autostart:
+	install -d "$(dir $(AUTOSTART))"
+	sed -e 's|^Exec=.*|Exec="$(REL_BIN)" --gapplication-service|' "$(REL_DESKTOP)" > "$(AUTOSTART)"
+	printf 'X-GNOME-Autostart-enabled=true\n' >> "$(AUTOSTART)"
+	desktop-file-validate "$(AUTOSTART)"
+
+# Removes everything install and install-autostart created.
+uninstall:
+	rm -f "$(REL_BIN)" "$(REL_DESKTOP)" "$(REL_SERVICE)" "$(REL_SCHEMA)" "$(REL_ICON)" "$(AUTOSTART)"
+	@if [ -d "$(REL_SCHEMA_DIR)" ]; then \
+	  if ls "$(REL_SCHEMA_DIR)"/*.gschema.xml >/dev/null 2>&1; then \
+	    glib-compile-schemas "$(REL_SCHEMA_DIR)"; \
+	  else \
+	    rm -f "$(REL_SCHEMA_DIR)/gschemas.compiled"; \
+	  fi; \
+	fi
 	@$(RELOAD_BUS)
