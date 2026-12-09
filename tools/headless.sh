@@ -11,6 +11,8 @@
 # renders do not depend on the user's own GNOME or GTK settings.
 #
 # HEADLESS_MONITOR sets the virtual monitor size (default 1280x720).
+# HEADLESS_SHELL_EXTENSION=DIR runs GNOME Shell with the extension in DIR
+# enabled, instead of plain Mutter (keeps the shell log in the run folder).
 
 set -eu
 
@@ -80,9 +82,25 @@ printf '[Settings]\ngtk-decoration-layout=appmenu:close\n' >"$XDG_CONFIG_HOME/gt
 export GTK_A11Y=none
 unset DISPLAY
 
-mutter --headless --wayland --no-x11 \
-    --virtual-monitor "${HEADLESS_MONITOR:-1280x720}" \
-    --wayland-display "$display" >"$dir/mutter.log" 2>&1 &
+if [ -n "${HEADLESS_SHELL_EXTENSION:-}" ]; then
+    # GNOME Shell instead of plain Mutter, with this extension installed
+    # and enabled in the private folders only (for testing the Clipshot
+    # Shell extension without logging out).
+    uuid=$(sed -n 's/.*"uuid": *"\([^"]*\)".*/\1/p' "$HEADLESS_SHELL_EXTENSION/metadata.json")
+    export XDG_DATA_HOME="$dir/data"
+    mkdir -p "$XDG_DATA_HOME/gnome-shell/extensions/$uuid" "$XDG_CONFIG_HOME/glib-2.0/settings"
+    cp "$HEADLESS_SHELL_EXTENSION"/* "$XDG_DATA_HOME/gnome-shell/extensions/$uuid/"
+    export GSETTINGS_BACKEND=keyfile
+    printf "[org/gnome/shell]\nenabled-extensions=['%s']\n" "$uuid" \
+        >"$XDG_CONFIG_HOME/glib-2.0/settings/keyfile"
+    gnome-shell --headless --wayland --no-x11 \
+        --virtual-monitor "${HEADLESS_MONITOR:-1280x720}" \
+        --wayland-display "$display" >"$dir/mutter.log" 2>&1 &
+else
+    mutter --headless --wayland --no-x11 \
+        --virtual-monitor "${HEADLESS_MONITOR:-1280x720}" \
+        --wayland-display "$display" >"$dir/mutter.log" 2>&1 &
+fi
 compositor=$!
 
 i=0

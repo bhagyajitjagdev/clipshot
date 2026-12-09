@@ -36,7 +36,7 @@ AUTOSTART    := $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/autostart/$(RELEASE_ID)
 # Fill a template: $(call fill,template,app-id,name,binary,schema-path)
 fill = sed -e 's|@APP_ID@|$(2)|g' -e 's|@NAME@|$(3)|g' -e 's|@BINARY@|$(4)|g' -e 's|@SCHEMA_PATH@|$(5)|g' $(1)
 
-.PHONY: build gate schema dev-install dev-uninstall ui-dump install uninstall
+.PHONY: build gate schema dev-install dev-uninstall ui-dump install uninstall ext-install ext-uninstall
 
 build:
 	cd "$(ROOT)" && cargo build -p clipshot
@@ -108,3 +108,17 @@ uninstall:
 	  fi; \
 	fi
 	@$(RELOAD_BUS)
+
+# The Clipshot Shell extension, for window outlines (Phase 6). GNOME loads a
+# newly installed extension after the next log out and in; then enable it in
+# Preferences (Outline Windows on Hover) or with gnome-extensions enable.
+EXT_UUID := clipshot-windows@bhagyajitjagdev.github.io
+EXT_DIR  := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/gnome-shell/extensions/$(EXT_UUID)
+
+ext-install:
+	install -d "$(EXT_DIR)"
+	install -m 644 "$(ROOT)/extension/metadata.json" "$(ROOT)/extension/extension.js" "$(EXT_DIR)/"
+	@echo "Installed in $(EXT_DIR). Log out and back in, then enable it."
+
+ext-uninstall:
+	rm -rf "$(EXT_DIR)"
