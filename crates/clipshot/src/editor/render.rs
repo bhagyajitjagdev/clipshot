@@ -36,6 +36,8 @@ pub fn grect(r: Rect) -> graphene::Rect {
 pub struct Cache {
     redact: HashMap<ObjectId, (RedactKey, gdk::Texture)>,
     images: HashMap<usize, (SharedImage, gdk::Texture)>,
+    /// Whether the capture under each highlighter is mostly dark.
+    dark: HashMap<ObjectId, (PixelRect, bool)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -51,6 +53,8 @@ impl Cache {
     fn prune(&mut self, doc: &Document) {
         let objects = doc.objects();
         self.redact
+            .retain(|id, _| objects.iter().any(|o| o.id == *id));
+        self.dark
             .retain(|id, _| objects.iter().any(|o| o.id == *id));
         self.images.retain(|_, (img, _)| {
             objects
@@ -89,6 +93,31 @@ impl Cache {
         let texture = texture_from(patch);
         self.redact.insert(obj.id, (key, texture.clone()));
         Some((texture, area))
+    }
+
+    /// Whether the capture under a highlighter is mostly dark, sampled on
+    /// a grid of every third pixel.
+    fn is_dark(&mut self, base: &Image, obj: &Object, scale: f64) -> bool {
+        let r = obj.shape.visual_bounds(&obj.style, scale);
+        let Some(area) = PixelRect::from_rect_clamped(r, base.width(), base.height()) else {
+            return false;
+        };
+        if let Some((a, dark)) = self.dark.get(&obj.id)
+            && *a == area
+        {
+            return *dark;
+        }
+        let (mut sum, mut n) = (0.0, 0u32);
+        for y in (area.y..area.bottom()).step_by(3) {
+            for x in (area.x..area.right()).step_by(3) {
+                let p = base.pixel(x, y);
+                sum += 0.2126 * f64::from(p.r) + 0.7152 * f64::from(p.g) + 0.0722 * f64::from(p.b);
+                n += 1;
+            }
+        }
+        let dark = n > 0 && sum / f64::from(n) < 128.0;
+        self.dark.insert(obj.id, (area, dark));
+        dark
     }
 
     fn image(&mut self, img: &SharedImage) -> gdk::Texture {
@@ -137,8 +166,13 @@ pub fn scene(
     let mut layer: Vec<gsk::RenderNode> = Vec::new();
     for obj in src.doc.objects() {
         let s = gtk::Snapshot::new();
-        let darken = matches!(obj.shape, Shape::Highlighter { .. });
-        draw_object(&s, src, cache, obj, scale);
+        // A highlighter darkens light areas, so dark text stays crisp
+        // (E-11); over dark areas darkening shows nothing, so there it is
+        // a translucent tint instead.
+        let highlighter = matches!(obj.shape, Shape::Highlighter { .. });
+        let tint = highlighter && cache.is_dark(src.pixels, obj, scale);
+        let darken = highlighter && !tint;
+        draw_object(&s, src, cache, obj, scale, tint);
         let Some(node) = s.to_node() else {
             continue;
         };
@@ -161,7 +195,14 @@ pub fn scene(
     Some(gsk::ContainerNode::new(&layer).upcast())
 }
 
-fn draw_object(s: &gtk::Snapshot, src: &Sources, cache: &mut Cache, obj: &Object, scale: f64) {
+fn draw_object(
+    s: &gtk::Snapshot,
+    src: &Sources,
+    cache: &mut Cache,
+    obj: &Object,
+    scale: f64,
+    tint: bool,
+) {
     let shadow =
         obj.style.shadow && !matches!(obj.shape, Shape::Highlighter { .. } | Shape::Redact { .. });
     if shadow {
@@ -198,7 +239,11 @@ fn draw_object(s: &gtk::Snapshot, src: &Sources, cache: &mut Cache, obj: &Object
         }
         Shape::Highlighter { points } => {
             let hw = obj.style.stroke.highlighter_width(scale);
-            s.append_stroke(&smooth_path(points), &round_stroke(hw), &color);
+            let mut c = color;
+            if tint {
+                c.set_alpha(color.alpha() * 0.5);
+            }
+            s.append_stroke(&smooth_path(points), &round_stroke(hw), &c);
         }
         Shape::Text { origin, .. } => draw_text(s, &obj.shape, *origin, obj.style.color),
         Shape::Step { center, size } => {

@@ -281,6 +281,12 @@ impl Session {
         self.drag.is_some()
     }
 
+    /// A new shape or stroke is being drawn (the canvas hides selection
+    /// handles meanwhile).
+    pub fn is_drawing(&self) -> bool {
+        matches!(self.drag, Some(Drag::Draw { .. } | Drag::Stroke { .. }))
+    }
+
     fn scale(&self) -> f64 {
         self.doc.scale()
     }
@@ -358,6 +364,22 @@ impl Session {
             self.crop_press(p, target);
             return;
         }
+        // Freehand tools always draw, and leave the stroke unselected, so
+        // writing is never interrupted by handles or by grabbing the last
+        // stroke (owner, 2026-12-09). Select strokes with the Select tool.
+        if matches!(self.tool, Tool::Pen | Tool::Highlighter) {
+            self.selected = None;
+            self.doc.begin_edit();
+            let points = vec![p, p.offset(0.01, 0.0)];
+            let shape = stroke_shape(self.tool, points);
+            let id = self.doc.add(shape, self.styles.style(self.tool));
+            self.drag = Some(Drag::Stroke {
+                id,
+                start: p,
+                points: vec![p],
+            });
+            return;
+        }
         // The selected object's handles and body come first with any tool.
         if let Some(obj) = self.selected_object().cloned() {
             if let Some(handle) = obj.shape.handle_at(p, target, self.scale()) {
@@ -418,18 +440,6 @@ impl Session {
                     id,
                     start: p,
                     original: shape,
-                });
-            }
-            Tool::Pen | Tool::Highlighter => {
-                self.doc.begin_edit();
-                let points = vec![p, p.offset(0.01, 0.0)];
-                let shape = stroke_shape(self.tool, points.clone());
-                let id = self.doc.add(shape, self.styles.style(self.tool));
-                self.selected = Some(id);
-                self.drag = Some(Drag::Stroke {
-                    id,
-                    start: p,
-                    points: vec![p],
                 });
             }
             tool => {
@@ -1679,7 +1689,8 @@ mod tests {
             s.motion(Point::new(f64::from(i) * 4.0, 0.0), NONE);
         }
         s.release(Point::new(200.0, 0.0), NONE);
-        let Some(Shape::Pen { points }) = s.selected_object().map(|o| o.shape.clone()) else {
+        assert_eq!(s.selected(), None, "strokes are left unselected");
+        let Some(Shape::Pen { points }) = s.doc().objects().last().map(|o| o.shape.clone()) else {
             panic!("no pen");
         };
         assert_eq!(points.len(), 2, "a straight stroke keeps its ends only");
@@ -1692,7 +1703,7 @@ mod tests {
         s.press(Point::new(0.0, 100.0), 3.0, 12.0);
         s.motion(Point::new(50.0, 140.0), shift);
         s.release(Point::new(300.0, 103.0), shift);
-        let Some(Shape::Highlighter { points }) = s.selected_object().map(|o| o.shape.clone())
+        let Some(Shape::Highlighter { points }) = s.doc().objects().last().map(|o| o.shape.clone())
         else {
             panic!("no highlighter");
         };
@@ -1780,6 +1791,20 @@ mod tests {
         assert!(s.duplicate_selected());
         assert_eq!(s.doc().objects().len(), 3);
         assert_ne!(s.selected(), Some(top));
+    }
+
+    #[test]
+    fn a_stroke_starting_on_the_last_one_draws_instead_of_grabbing_it() {
+        let mut s = session();
+        s.set_tool(Tool::Pen);
+        drag(&mut s, (100.0, 100.0), (300.0, 100.0));
+        // Starts right on the first stroke and on its bounding box corner.
+        drag(&mut s, (100.0, 100.0), (100.0, 300.0));
+        assert_eq!(s.doc().objects().len(), 2);
+        let first = &s.doc().objects()[0].shape;
+        assert_eq!(first.bounds(1.0).y, 100.0, "the first stroke did not move");
+        assert!(s.undo());
+        assert_eq!(s.doc().objects().len(), 1);
     }
 
     #[test]

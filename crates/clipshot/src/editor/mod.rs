@@ -867,24 +867,38 @@ impl Inner {
         }
     }
 
+    /// The selected object: a thin accent outline on its own edge with the
+    /// handles on it, or a ring around a step number; nothing while a new
+    /// shape is being drawn (owner, 2026-12-09).
     fn paint_selection(&self, s: &gtk::Snapshot, session: &Session, view: &Viewport) {
+        if session.is_drawing() {
+            return;
+        }
         let Some(obj) = session.selected_object() else {
             return;
         };
         let scale = session.doc().scale();
         let editing = session.text_edit().is_some();
         let a = accent();
-        if !matches!(obj.shape, Shape::Line { .. } | Shape::Arrow { .. }) {
-            let b = view
-                .rect_to_screen(obj.shape.visual_bounds(&obj.style, scale))
-                .inflate(if editing { 3.0 } else { 6.0 });
-            let path = gsk::PathBuilder::new();
-            path.add_rect(&render::grect(b));
-            let st = gsk::Stroke::new(1.5);
-            if editing {
-                st.set_dash(&[4.0, 3.0]);
+        let stroke = gsk::Stroke::new(1.5);
+        if editing {
+            stroke.set_dash(&[4.0, 3.0]);
+        }
+        match &obj.shape {
+            Shape::Line { .. } | Shape::Arrow { .. } => {}
+            Shape::Step { center, size } => {
+                let c = view.to_screen(*center);
+                let r = size.step_radius(scale) * view.scale() + 3.0;
+                let path = gsk::PathBuilder::new();
+                path.add_circle(&graphene::Point::new(c.x as f32, c.y as f32), r as f32);
+                s.append_stroke(&path.to_path(), &stroke, &a);
             }
-            s.append_stroke(&path.to_path(), &st, &a);
+            shape => {
+                let b = view.rect_to_screen(shape.bounds(scale));
+                let path = gsk::PathBuilder::new();
+                path.add_rect(&render::grect(b));
+                s.append_stroke(&path.to_path(), &stroke, &a);
+            }
         }
         if !editing {
             for (_, p) in obj.shape.handles(scale) {
