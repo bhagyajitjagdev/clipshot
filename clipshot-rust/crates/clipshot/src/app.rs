@@ -74,7 +74,7 @@ impl Shared {
     }
 }
 
-pub fn run() -> glib::ExitCode {
+pub fn run(args: &[std::ffi::OsString]) -> glib::ExitCode {
     let app = adw::Application::builder()
         .application_id(config::APP_ID)
         .build();
@@ -84,14 +84,18 @@ pub fn run() -> glib::ExitCode {
     app.connect_activate(|app| {
         app.activate_action(action::SHOW_HISTORY, None);
     });
-    app.run()
+    let args: Vec<String> = args
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    app.run_with_args(&args)
 }
 
 fn startup(app: &adw::Application) {
     // libadwaita can only report its version once GTK is initialised, which
     // has happened by the time this handler runs.
     if let Some(message) = toolkit_too_old() {
-        eprintln!("{message}");
+        log::info!("{message}");
         std::process::exit(1);
     }
     let shared = Rc::new(Shared {
@@ -161,7 +165,7 @@ fn install_actions(app: &adw::Application, shared: &Rc<Shared>) {
                 if let Some(app) = shared.app()
                     && !notify::sample(&app, &kind).await
                 {
-                    eprintln!("clipshot: unknown sample notification {kind:?}");
+                    log::warn!("unknown sample notification {kind:?}");
                 }
             });
         }),
@@ -174,7 +178,7 @@ fn open_uri(uri: String) {
         let context = gtk::gdk::Display::default().map(|d| d.app_launch_context());
         if let Err(err) = gio::AppInfo::launch_default_for_uri_future(&uri, context.as_ref()).await
         {
-            eprintln!("clipshot: cannot open {uri}: {err}");
+            log::warn!("cannot open {uri}: {err}");
         }
     });
 }
@@ -212,8 +216,8 @@ fn capture_screen(shared: &Rc<Shared>) {
     glib::spawn_future_local(async move {
         match shared.capturer.capture().await {
             Ok(frame) => {
-                eprintln!(
-                    "clipshot: captured {}x{} in {} ms",
+                log::info!(
+                    "captured {}x{} in {} ms",
                     frame.texture.width(),
                     frame.texture.height(),
                     frame.elapsed.as_millis()
@@ -223,7 +227,7 @@ fn capture_screen(shared: &Rc<Shared>) {
                 flow::run_default(&shared, frame, None, None).await;
             }
             Err(err) => {
-                eprintln!("clipshot: {}", err.detail());
+                log::info!("{}", err.detail());
                 if let Some(app) = shared.app() {
                     notify::failed(&app, "Screenshot Failed", err.sentence());
                 }
@@ -258,7 +262,7 @@ fn quit(shared: &Rc<Shared>) {
 }
 
 fn not_built_yet(action: &str, when: &str) {
-    eprintln!("clipshot: {action} is not built yet ({when})");
+    log::info!("{action} is not built yet ({when})");
 }
 
 fn toolkit_too_old() -> Option<String> {

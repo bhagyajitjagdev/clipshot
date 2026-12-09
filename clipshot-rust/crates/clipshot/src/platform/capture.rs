@@ -157,7 +157,7 @@ async fn capture_once() -> Result<Frame, CaptureError> {
     .await
     .map_err(|_| CaptureError::Failed("reading the capture crashed".into()))?;
     if let Err(err) = &bytes.1 {
-        eprintln!("clipshot: could not delete the portal's capture file: {err}");
+        log::warn!("could not delete the portal's capture file: {err}");
     }
     let bytes = bytes
         .0

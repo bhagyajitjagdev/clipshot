@@ -28,8 +28,8 @@ impl Settings {
         let found =
             gio::SettingsSchemaSource::default().and_then(|src| src.lookup(config::APP_ID, true));
         if found.is_none() {
-            eprintln!(
-                "clipshot: settings schema {} is not installed; using defaults",
+            log::warn!(
+                "settings schema {} is not installed; using defaults",
                 config::APP_ID
             );
         }
@@ -76,7 +76,7 @@ impl Settings {
         if let Some(s) = &self.inner
             && let Err(err) = s.set_int(key, value)
         {
-            eprintln!("clipshot: cannot set {key}: {err}");
+            log::warn!("cannot set {key}: {err}");
         }
     }
 
@@ -84,7 +84,7 @@ impl Settings {
         if let Some(s) = &self.inner
             && let Err(err) = s.set_string(key, value)
         {
-            eprintln!("clipshot: cannot set {key}: {err}");
+            log::warn!("cannot set {key}: {err}");
         }
     }
 
@@ -92,7 +92,7 @@ impl Settings {
         if let Some(s) = &self.inner
             && let Err(err) = s.set_boolean(key, value)
         {
-            eprintln!("clipshot: cannot set {key}: {err}");
+            log::warn!("cannot set {key}: {err}");
         }
     }
 
@@ -171,7 +171,7 @@ impl Settings {
             match value {
                 ImportValue::Str(v) => self.set_string(key, &v),
             }
-            eprintln!("clipshot: imported {key} from {}", path.display());
+            log::info!("imported {key} from {}", path.display());
         }
     }
 

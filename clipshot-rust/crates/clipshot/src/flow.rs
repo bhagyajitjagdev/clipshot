@@ -25,7 +25,7 @@ pub async fn run_default(
     settings.count_capture();
     let action = match settings.default_action() {
         DefaultAction::Edit => {
-            eprintln!("clipshot: the editor arrives in Phase 4; copying instead");
+            log::info!("the editor arrives in Phase 4; copying instead");
             DefaultAction::Copy
         }
         a => a,
@@ -62,14 +62,14 @@ pub async fn copy(
     };
     match result {
         Ok(()) => {
-            eprintln!("clipshot: copied the capture");
+            log::info!("copied the capture");
             if shared.settings().show_notifications() {
                 let thumb = notify::thumbnail(frame.texture.clone()).await;
                 notify::copied(&app, thumb.as_ref());
             }
         }
         Err((sentence, detail)) => {
-            eprintln!("clipshot: copy failed: {detail}");
+            log::warn!("copy failed: {detail}");
             notify::failed(&app, "Screenshot Not Copied", &sentence);
         }
     }
@@ -86,7 +86,7 @@ pub async fn save(
 ) {
     let settings = shared.settings();
     if settings.image_format() != FormatChoice::Png {
-        eprintln!("clipshot: JPEG and WebP arrive in task 7.4; saving PNG");
+        log::info!("JPEG and WebP arrive in task 7.4; saving PNG");
     }
     let options = save::Options {
         dir: settings.save_folder(),
@@ -101,12 +101,12 @@ pub async fn save(
     let saved = match result {
         Ok(saved) => saved,
         Err(err) => {
-            eprintln!("clipshot: save failed: {err}");
+            log::warn!("save failed: {err}");
             notify::failed(&app, "Screenshot Not Saved", &err.sentence());
             return;
         }
     };
-    eprintln!("clipshot: saved {}", saved.path.display());
+    log::info!("saved {}", saved.path.display());
     let copied = match also {
         AlsoCopy::Nothing => Ok(false),
         AlsoCopy::Image => clipboard::writer(window)
@@ -126,7 +126,7 @@ pub async fn save(
             }
         }
         Err(err) => {
-            eprintln!("clipshot: saved, but copy failed: {}", err.detail());
+            log::warn!("saved, but copy failed: {}", err.detail());
             notify::failed(&app, "Screenshot Saved but Not Copied", err.sentence());
         }
     }

@@ -66,7 +66,7 @@ pub fn start(shared: &Rc<Shared>) {
     let shared = Rc::clone(shared);
     glib::spawn_future_local(async move {
         if let Err(err) = listen(&shared).await {
-            eprintln!("clipshot: global shortcuts are not available: {err}");
+            log::warn!("global shortcuts are not available: {err}");
         }
     });
 }
@@ -86,11 +86,7 @@ async fn listen(shared: &Rc<Shared>) -> Result<(), ashpd::Error> {
         .await?
         .response()?;
     for s in bound.shortcuts() {
-        eprintln!(
-            "clipshot: shortcut {} = {}",
-            s.id(),
-            s.trigger_description()
-        );
+        log::info!("shortcut {} = {}", s.id(), s.trigger_description());
     }
     let mut presses = portal.receive_activated().await?;
     while let Some(press) = presses.next().await {

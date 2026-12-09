@@ -46,6 +46,7 @@ pub enum SelfTest {
 /// `GApplication` options.
 pub const OPTIONS: &[(&str, &str, &str)] = &[
     ("version", "Print the version and exit", ""),
+    ("debug", "Log details as well", ""),
     (
         "print-caps",
         "Print what the desktop offers, as JSON, and exit",

@@ -26,7 +26,7 @@ pub async fn ensure_registered() -> bool {
                     match ashpd::register_host_app(id).await {
                         Ok(()) => true,
                         Err(err) => {
-                            eprintln!("clipshot: portal registration failed: {err}");
+                            log::warn!("portal registration failed: {err}");
                             false
                         }
                     }
