@@ -28,6 +28,10 @@ pub enum Command {
         surface: String,
         out: PathBuf,
     },
+    /// Open an image file in the annotation editor (W-10).
+    Edit {
+        file: PathBuf,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -57,6 +61,7 @@ pub const OPTIONS: &[(&str, &str, &str)] = &[
         "Render SURFACE to OUT.png (or all surfaces into a folder) and exit",
         "SURFACE OUT.png",
     ),
+    ("edit", "Open FILE in the annotation editor", "FILE"),
 ];
 
 /// Lists the check commands in `--help`. They are handled before
@@ -113,6 +118,7 @@ pub fn run(command: Command) -> glib::ExitCode {
         }
         Command::SelfTest(test) => self_test(test),
         Command::DumpUi { surface, out } => dump::run(&surface, &out),
+        Command::Edit { file } => edit(&file),
     }
 }
 
@@ -220,6 +226,26 @@ fn self_test(test: SelfTest) -> glib::ExitCode {
     }
 }
 
+/// Asks the running app, starting it if needed, to open `file` in the
+/// editor.
+fn edit(file: &std::path::Path) -> glib::ExitCode {
+    let path = match std::fs::canonicalize(file) {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("clipshot: cannot open {}: {err}", file.display());
+            return glib::ExitCode::FAILURE;
+        }
+    };
+    let uri = gtk::gio::File::for_path(&path).uri().to_string();
+    match activate_remote(crate::app::action::ANNOTATE_FILE, Some(uri.to_variant())) {
+        Ok(()) => glib::ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("clipshot: cannot reach the app: {err}");
+            glib::ExitCode::FAILURE
+        }
+    }
+}
+
 /// Runs an action in the app over D-Bus, starting it if needed.
 fn activate_remote(action: &str, param: Option<glib::Variant>) -> Result<(), glib::Error> {
     use gtk::gio;
@@ -276,6 +302,12 @@ pub fn parse(args: &[OsString]) -> Result<Option<Command>, String> {
             no_more(rest, first)?;
             Ok(Some(Command::PrintMonitors))
         }
+                "--edit" => match rest {
+            [file] => Ok(Some(Command::Edit {
+                file: PathBuf::from(file),
+            })),
+            _ => Err("usage: clipshot --edit FILE".into()),
+        },
         "--self-test" => match rest {
             [test, out] if test == "capture" => Ok(Some(Command::SelfTest(SelfTest::Capture {
                 out: PathBuf::from(out),
@@ -345,6 +377,18 @@ mod tests {
         assert_eq!(parse(&args(&["--version"])), Ok(Some(Command::Version)));
         assert_eq!(parse(&args(&["-v"])), Ok(Some(Command::Version)));
         assert!(parse(&args(&["--version", "x"])).is_err());
+    }
+
+    #[test]
+    fn edit() {
+        assert_eq!(
+            parse(&args(&["--edit", "shot.png"])),
+            Ok(Some(Command::Edit {
+                file: PathBuf::from("shot.png")
+            }))
+        );
+        assert!(parse(&args(&["--edit"])).is_err());
+        assert!(parse(&args(&["--edit", "a.png", "b.png"])).is_err());
     }
 
     #[test]
