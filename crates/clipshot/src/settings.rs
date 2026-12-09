@@ -139,6 +139,19 @@ impl Settings {
         self.set_string("save-folder", &text);
     }
 
+    /// How captures are saved now; `folder` overrides the save folder (a
+    /// preset's own).
+    pub fn save_options(&self, folder: Option<PathBuf>) -> save::Options {
+        save::Options {
+            dir: folder.unwrap_or_else(|| self.save_folder()),
+            pattern: self.file_name_pattern(),
+            if_exists: self.if_exists(),
+            counter: self.next_file_counter(),
+            format: self.image_format().into(),
+            quality: self.image_quality(),
+        }
+    }
+
     pub fn file_name_pattern(&self) -> String {
         let p = self.string("file-name-pattern");
         if p.trim().is_empty() {

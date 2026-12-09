@@ -147,6 +147,19 @@ pub enum ImageFormat {
 }
 
 impl ImageFormat {
+    /// The format a file name asks for by its extension; PNG otherwise.
+    pub fn from_path(path: &std::path::Path) -> Self {
+        let ext = path
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        match ext.as_str() {
+            "jpg" | "jpeg" => ImageFormat::Jpeg,
+            "webp" => ImageFormat::Webp,
+            _ => ImageFormat::Png,
+        }
+    }
+
     pub fn extension(self) -> &'static str {
         match self {
             ImageFormat::Png => "png",
@@ -314,5 +327,24 @@ mod tests {
             Destination::Write(dir.join("a.png"))
         );
         assert_eq!(ImageFormat::Jpeg.mime_type(), "image/jpeg");
+    }
+
+    #[test]
+    fn format_from_the_file_name() {
+        use std::path::Path;
+        assert_eq!(
+            ImageFormat::from_path(Path::new("a/b.JPG")),
+            ImageFormat::Jpeg
+        );
+        assert_eq!(
+            ImageFormat::from_path(Path::new("b.jpeg")),
+            ImageFormat::Jpeg
+        );
+        assert_eq!(
+            ImageFormat::from_path(Path::new("b.webp")),
+            ImageFormat::Webp
+        );
+        assert_eq!(ImageFormat::from_path(Path::new("b.png")), ImageFormat::Png);
+        assert_eq!(ImageFormat::from_path(Path::new("noext")), ImageFormat::Png);
     }
 }

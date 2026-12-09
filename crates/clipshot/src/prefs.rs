@@ -131,6 +131,7 @@ const ALSO_COPY: &[(&str, &str)] = &[
     ("image", "The Image"),
     ("path", "The File Path"),
 ];
+const FORMATS: &[(&str, &str)] = &[("png", "PNG"), ("jpeg", "JPEG"), ("webp", "WebP")];
 // "Ask" needs a window to ask from; until then it is not offered.
 const IF_EXISTS: &[(&str, &str)] = &[("add-number", "Add a Number"), ("overwrite", "Replace")];
 const MAGNIFIER: &[(&str, &str)] = &[
@@ -224,14 +225,39 @@ fn general(settings: &Settings, gs: Option<&gio::Settings>) -> adw::PreferencesP
     }
     saving.add(&folder);
     saving.add(&name_row(settings, gs));
-    let format = adw::ActionRow::builder()
-        .title("Format")
-        .subtitle("JPEG and WebP arrive in a later version")
-        .build();
-    let png = gtk::Label::new(Some("PNG"));
-    png.add_css_class("dim-label");
-    format.add_suffix(&png);
+    let format = combo(gs, "image-format", "Format", FORMATS);
     saving.add(&format);
+    // GdkPixbuf writes WebP without loss and ignores quality, so the
+    // quality applies to JPEG only (W-07).
+    let quality = adw::SpinRow::builder()
+        .title("JPEG Quality")
+        .subtitle("WebP files are saved without loss")
+        .adjustment(&gtk::Adjustment::new(90.0, 1.0, 100.0, 1.0, 10.0, 0.0))
+        .name("image-quality")
+        .build();
+    if let Some(gs) = gs.cloned() {
+        quality.set_value(f64::from(gs.int("image-quality")));
+        {
+            let gs = gs.clone();
+            quality.connect_value_notify(move |row| {
+                let v = row.value().round() as i32;
+                if gs.int("image-quality") != v
+                    && let Err(e) = gs.set_int("image-quality", v)
+                {
+                    log::warn!("cannot set image-quality: {e}");
+                }
+            });
+        }
+        let jpeg = |gs: &gio::Settings| gs.string("image-format").as_str() == "jpeg";
+        quality.set_sensitive(jpeg(&gs));
+        let weak = quality.downgrade();
+        gs.connect_changed(Some("image-format"), move |gs, _| {
+            if let Some(row) = weak.upgrade() {
+                row.set_sensitive(jpeg(gs));
+            }
+        });
+    }
+    saving.add(&quality);
     saving.add(&combo(gs, "if-exists", "If the File Exists", IF_EXISTS));
     page.add(&saving);
     page.add(&presets_group(settings));

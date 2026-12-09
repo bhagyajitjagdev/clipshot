@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use clipshot_core::geometry::PixelRect;
-use clipshot_core::settings::{AlsoCopy, DefaultAction, FormatChoice, PresetAction};
+use clipshot_core::settings::{AlsoCopy, DefaultAction, PresetAction};
 
 use crate::app::Shared;
 use crate::platform::capture::Frame;
@@ -23,16 +23,7 @@ pub async fn save(
     window: Option<&gtk::Window>,
     also: AlsoCopy,
 ) {
-    let settings = shared.settings();
-    if settings.image_format() != FormatChoice::Png {
-        log::info!("JPEG and WebP arrive in task 7.4; saving PNG");
-    }
-    let options = save::Options {
-        dir: settings.save_folder(),
-        pattern: settings.file_name_pattern(),
-        if_exists: settings.if_exists(),
-        counter: settings.next_file_counter(),
-    };
+    let options = shared.settings().save_options(None);
     let result = save::save(frame.texture.clone(), crop, options).await;
     let Some(app) = shared.app() else {
         return;
@@ -48,10 +39,13 @@ pub async fn save(
     log::info!("saved {}", saved.path.display());
     let copied = match also {
         AlsoCopy::Nothing => Ok(false),
-        AlsoCopy::Image => clipboard::writer(window)
-            .set_png(saved.png.clone())
-            .await
-            .map(|()| true),
+        AlsoCopy::Image => match saved.png.clone() {
+            Some(png) => clipboard::writer(window).set_png(png).await.map(|()| true),
+            None => clipboard::writer(window)
+                .set_texture(frame.texture.clone())
+                .await
+                .map(|()| true),
+        },
         AlsoCopy::Path => clipboard::writer(window)
             .set_text(saved.path.to_string_lossy().into_owned())
             .await
@@ -163,12 +157,7 @@ pub fn run_overlay(
             glib::spawn_future_local(async move { save_as(&shared, image, folder).await });
         }
         _ => {
-            let options = save::Options {
-                dir: folder.unwrap_or_else(|| settings.save_folder()),
-                pattern: settings.file_name_pattern(),
-                if_exists: settings.if_exists(),
-                counter: settings.next_file_counter(),
-            };
+            let options = settings.save_options(folder);
             let path = match save::plan(&options, image.width() as u32, image.height() as u32) {
                 Ok(p) => p,
                 Err(err) => {
@@ -206,7 +195,8 @@ async fn finish_save(
     let Some(app) = shared.app() else {
         return;
     };
-    let saved = match save::save_to(image.clone(), path).await {
+    let quality = shared.settings().image_quality();
+    let saved = match save::save_to(image.clone(), path, quality).await {
         Ok(saved) => saved,
         Err(err) => {
             log::warn!("save failed: {err}");
@@ -236,13 +226,7 @@ async fn save_as(
     image: gtk::gdk::Texture,
     folder: Option<std::path::PathBuf>,
 ) {
-    let settings = shared.settings();
-    let options = save::Options {
-        dir: folder.unwrap_or_else(|| settings.save_folder()),
-        pattern: settings.file_name_pattern(),
-        if_exists: settings.if_exists(),
-        counter: settings.next_file_counter(),
-    };
+    let options = shared.settings().save_options(folder);
     let suggested = save::plan(&options, image.width() as u32, image.height() as u32).ok();
     let dialog = gtk::FileDialog::builder()
         .title("Save Screenshot")

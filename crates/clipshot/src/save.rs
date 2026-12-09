@@ -1,6 +1,6 @@
 //! Saving captures: crop, encode once, name and write (W-03, W-06, A10, C8).
 //!
-//! Everything slow runs off the main loop. The encoded PNG is returned with
+//! Everything slow runs off the main loop. An encoded PNG is returned with
 //! the path so the clipboard can reuse it instead of encoding again.
 
 use std::fmt;
@@ -22,16 +22,69 @@ pub struct Options {
     pub pattern: String,
     pub if_exists: IfExists,
     pub counter: u64,
+    /// The file format, and the quality of JPEG and WebP files (W-07).
+    pub format: ImageFormat,
+    pub quality: u8,
 }
 
 /// A written capture.
 #[derive(Clone, Debug)]
 pub struct Saved {
     pub path: PathBuf,
-    #[allow(dead_code, reason = "the clipboard reuses it from task 2.6")]
-    pub png: glib::Bytes,
+    /// The file's bytes when it is a PNG, for the clipboard to reuse.
+    pub png: Option<glib::Bytes>,
     pub width: u32,
     pub height: u32,
+}
+
+/// Encodes in `format`; JPEG and WebP through GdkPixbuf at `quality`
+/// (W-07). JPEG has no transparency, so the image is laid on white.
+fn encode(
+    texture: &gdk::Texture,
+    format: ImageFormat,
+    quality: u8,
+) -> Result<glib::Bytes, SaveError> {
+    use gtk::gdk_pixbuf::{Colorspace, Pixbuf};
+    if format == ImageFormat::Png {
+        return Ok(texture.save_to_png_bytes());
+    }
+    let image = download(texture)?;
+    let (w, h) = (image.width() as i32, image.height() as i32);
+    let (data, alpha, stride) = if format == ImageFormat::Jpeg {
+        let rgb: Vec<u8> = image
+            .data()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| {
+                let a = u32::from(p[3]);
+                let over = |c: u8| ((u32::from(c) * a + 255 * (255 - a) + 127) / 255) as u8;
+                [over(p[0]), over(p[1]), over(p[2])]
+            })
+            .collect();
+        (rgb, false, w * 3)
+    } else {
+        (image.into_data(), true, w * 4)
+    };
+    let pixbuf = Pixbuf::from_bytes(
+        &glib::Bytes::from_owned(data),
+        Colorspace::Rgb,
+        alpha,
+        8,
+        w,
+        h,
+        stride,
+    );
+    let kind = if format == ImageFormat::Jpeg {
+        "jpeg"
+    } else {
+        "webp"
+    };
+    let q = quality.clamp(1, 100).to_string();
+    pixbuf
+        .save_to_bufferv(kind, &[("quality", q.as_str())])
+        .map(glib::Bytes::from_owned)
+        .map_err(|e| SaveError::Encode(format!("cannot write {kind}: {e}")))
 }
 
 #[derive(Debug)]
@@ -134,28 +187,32 @@ pub fn plan(options: &Options, width: u32, height: u32) -> Result<PathBuf, SaveE
         p => p,
     };
     Ok(
-        match naming::destination(&options.dir, &name, ImageFormat::Png, policy, |p| {
-            p.exists()
-        }) {
+        match naming::destination(&options.dir, &name, options.format, policy, |p| p.exists()) {
             Destination::Write(p) | Destination::Ask(p) => p,
         },
     )
 }
 
-/// Encodes `texture` and writes it to `path`, off the main loop.
-pub async fn save_to(texture: gdk::Texture, path: PathBuf) -> Result<Saved, SaveError> {
+/// Encodes `texture` in the format its file name asks for (Save As with a
+/// typed `.jpg` gives a JPEG) and writes it to `path`, off the main loop.
+pub async fn save_to(
+    texture: gdk::Texture,
+    path: PathBuf,
+    quality: u8,
+) -> Result<Saved, SaveError> {
     gio::spawn_blocking(move || {
         let (w, h) = (texture.width() as u32, texture.height() as u32);
-        let png = texture.save_to_png_bytes();
+        let format = ImageFormat::from_path(&path);
+        let bytes = encode(&texture, format, quality)?;
         let dir = path
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_else(default_folder);
         std::fs::create_dir_all(&dir).map_err(|e| SaveError::Folder(dir.clone(), e))?;
-        write_file(&path, &png)?;
+        write_file(&path, &bytes)?;
         Ok(Saved {
             path,
-            png,
+            png: (format == ImageFormat::Png).then_some(bytes),
             width: w,
             height: h,
         })
@@ -173,7 +230,8 @@ pub async fn save(
     let time = now();
     let random = glib::random_int();
     gio::spawn_blocking(move || {
-        let (png, width, height) = encode_blocking(&texture, crop)?;
+        let (bytes, width, height) =
+            encode_blocking(&texture, crop, options.format, options.quality)?;
         let inputs = NameInputs {
             time,
             counter: options.counter,
@@ -182,10 +240,16 @@ pub async fn save(
             height,
         };
         let name = naming::expand(&options.pattern, &inputs).map_err(SaveError::BadPattern)?;
-        let path = write_blocking(&options.dir, &name, &png, options.if_exists)?;
+        let path = write_blocking(
+            &options.dir,
+            &name,
+            &bytes,
+            options.if_exists,
+            options.format,
+        )?;
         Ok(Saved {
             path,
-            png,
+            png: (options.format == ImageFormat::Png).then_some(bytes),
             width,
             height,
         })
@@ -197,10 +261,12 @@ pub async fn save(
 fn encode_blocking(
     texture: &gdk::Texture,
     crop: Option<PixelRect>,
+    format: ImageFormat,
+    quality: u8,
 ) -> Result<(glib::Bytes, u32, u32), SaveError> {
     let Some(crop) = crop else {
         let (w, h) = (texture.width() as u32, texture.height() as u32);
-        return Ok((texture.save_to_png_bytes(), w, h));
+        return Ok((encode(texture, format, quality)?, w, h));
     };
     let image = download(texture)?;
     let part = image
@@ -216,7 +282,7 @@ fn encode_blocking(
         &bytes,
         stride,
     );
-    Ok((cropped.save_to_png_bytes(), w, h))
+    Ok((encode(cropped.upcast_ref(), format, quality)?, w, h))
 }
 
 /// The texture's pixels as straight-alpha RGBA.
@@ -244,8 +310,9 @@ pub fn download(texture: &gdk::Texture) -> Result<Image, SaveError> {
 fn write_blocking(
     dir: &Path,
     name: &str,
-    png: &[u8],
+    bytes: &[u8],
     if_exists: IfExists,
+    format: ImageFormat,
 ) -> Result<PathBuf, SaveError> {
     std::fs::create_dir_all(dir).map_err(|e| SaveError::Folder(dir.to_path_buf(), e))?;
     // Asking needs a window; until there is one, "ask" adds a number.
@@ -253,10 +320,10 @@ fn write_blocking(
         IfExists::Ask => IfExists::AddNumber,
         p => p,
     };
-    let path = match naming::destination(dir, name, ImageFormat::Png, policy, |p| p.exists()) {
+    let path = match naming::destination(dir, name, format, policy, |p| p.exists()) {
         Destination::Write(p) | Destination::Ask(p) => p,
     };
-    write_file(&path, png)?;
+    write_file(&path, bytes)?;
     Ok(path)
 }
 

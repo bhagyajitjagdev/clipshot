@@ -39,7 +39,11 @@ pub enum SelfTest {
     /// One real capture, written to a PNG (flashes the screen).
     Capture { out: PathBuf },
     /// Crops a fixture image and saves it into DIR with the default name.
-    Save { dir: PathBuf },
+    /// FORMAT is png (the default), jpeg or webp.
+    Save {
+        dir: PathBuf,
+        format: clipshot_core::naming::ImageFormat,
+    },
     /// Asks the running app (starting it if needed) for a sample notification.
     Notify { kind: String },
     /// Imports an old config file into in-memory settings and prints them.
@@ -178,7 +182,7 @@ fn self_test(test: SelfTest) -> glib::ExitCode {
                 }
             }
         }
-        SelfTest::Save { dir } => {
+        SelfTest::Save { dir, format } => {
             // A 640x400 gradient, cropped to an odd-sized area.
             let (w, h) = (640u32, 400u32);
             let mut data = Vec::with_capacity((w * h * 4) as usize);
@@ -201,6 +205,8 @@ fn self_test(test: SelfTest) -> glib::ExitCode {
                 pattern: clipshot_core::naming::DEFAULT_PATTERN.to_owned(),
                 if_exists: clipshot_core::naming::IfExists::AddNumber,
                 counter: 1,
+                format,
+                quality: 90,
             };
             match glib::MainContext::default().block_on(save::save(
                 texture.upcast(),
@@ -336,9 +342,23 @@ pub fn parse(args: &[OsString]) -> Result<Option<Command>, String> {
             [test, out] if test == "capture" => Ok(Some(Command::SelfTest(SelfTest::Capture {
                 out: PathBuf::from(out),
             }))),
-            [test, dir] if test == "save" => Ok(Some(Command::SelfTest(SelfTest::Save {
+                        [test, dir] if test == "save" => Ok(Some(Command::SelfTest(SelfTest::Save {
                 dir: PathBuf::from(dir),
+                format: clipshot_core::naming::ImageFormat::Png,
             }))),
+            [test, dir, format] if test == "save" => {
+                use clipshot_core::naming::ImageFormat;
+                let format = match format.to_str() {
+                    Some("png") => ImageFormat::Png,
+                    Some("jpeg" | "jpg") => ImageFormat::Jpeg,
+                    Some("webp") => ImageFormat::Webp,
+                    _ => return Err("FORMAT is png, jpeg or webp".to_owned()),
+                };
+                Ok(Some(Command::SelfTest(SelfTest::Save {
+                    dir: PathBuf::from(dir),
+                    format,
+                })))
+            }
             [test, kind] if test == "notify" => Ok(Some(Command::SelfTest(SelfTest::Notify {
                 kind: kind
                     .to_str()
@@ -350,7 +370,7 @@ pub fn parse(args: &[OsString]) -> Result<Option<Command>, String> {
                 file: PathBuf::from(file),
             }))),
             _ => Err(
-                "usage: clipshot --self-test capture OUT.png | save DIR | notify KIND | import FILE | prefs"
+                "usage: clipshot --self-test capture OUT.png | save DIR [FORMAT] | notify KIND | import FILE | prefs"
                     .to_owned(),
             ),
         },
@@ -451,7 +471,8 @@ mod tests {
         assert_eq!(
             parse(&args(&["--self-test", "save", "/tmp/d"])),
             Ok(Some(Command::SelfTest(SelfTest::Save {
-                dir: "/tmp/d".into()
+                dir: "/tmp/d".into(),
+                format: clipshot_core::naming::ImageFormat::Png,
             })))
         );
         assert!(parse(&args(&["--self-test", "nope", "x.png"])).is_err());

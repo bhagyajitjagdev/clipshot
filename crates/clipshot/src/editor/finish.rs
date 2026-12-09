@@ -27,20 +27,14 @@ enum Done {
 
 fn options(inner: &Inner) -> save::Options {
     match inner.shared.as_ref().and_then(std::rc::Weak::upgrade) {
-        Some(shared) => {
-            let s = shared.settings();
-            save::Options {
-                dir: s.save_folder(),
-                pattern: s.file_name_pattern(),
-                if_exists: s.if_exists(),
-                counter: s.next_file_counter(),
-            }
-        }
+        Some(shared) => shared.settings().save_options(None),
         None => save::Options {
             dir: save::default_folder(),
             pattern: DEFAULT_PATTERN.to_owned(),
             if_exists: IfExists::AddNumber,
             counter: 0,
+            format: clipshot_core::naming::ImageFormat::Png,
+            quality: 90,
         },
     }
 }
@@ -120,7 +114,11 @@ async fn write(
     path: PathBuf,
     copied: Result<bool, clipboard::ClipboardError>,
 ) {
-    let result = save::save_to(texture.clone(), path).await;
+    let quality = weak
+        .upgrade()
+        .and_then(|inner| inner.shared.as_ref().and_then(std::rc::Weak::upgrade))
+        .map_or(90, |s| s.settings().image_quality());
+    let result = save::save_to(texture.clone(), path, quality).await;
     let Some(inner) = weak.upgrade() else {
         return;
     };

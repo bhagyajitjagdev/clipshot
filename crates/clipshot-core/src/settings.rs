@@ -360,6 +360,16 @@ choice_enum!(MagnifierMode, MAGNIFIER_MODES, { #[default] Always => "always", Sh
 choice_enum!(FormatChoice, IMAGE_FORMATS, { #[default] Png => "png", Jpeg => "jpeg", Webp => "webp" });
 choice_enum!(IfExistsChoice, IF_EXISTS, { #[default] AddNumber => "add-number", Overwrite => "overwrite", Ask => "ask" });
 
+impl From<FormatChoice> for crate::naming::ImageFormat {
+    fn from(c: FormatChoice) -> Self {
+        match c {
+            FormatChoice::Png => Self::Png,
+            FormatChoice::Jpeg => Self::Jpeg,
+            FormatChoice::Webp => Self::Webp,
+        }
+    }
+}
+
 impl From<IfExistsChoice> for crate::naming::IfExists {
     fn from(c: IfExistsChoice) -> Self {
         match c {
