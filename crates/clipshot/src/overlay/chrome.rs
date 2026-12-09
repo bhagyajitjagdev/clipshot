@@ -108,7 +108,9 @@ pub struct Chrome {
 }
 
 impl Chrome {
-    pub fn new(default: DefaultAction, on_action: Rc<dyn Fn(ChromeAction)>) -> Self {
+    /// `windows`: window outlines are available, so the hint mentions
+    /// clicking a window.
+    pub fn new(default: DefaultAction, windows: bool, on_action: Rc<dyn Fn(ChromeAction)>) -> Self {
         let layer = gtk::Fixed::new();
         let pill = osd_label();
         pill.add_css_class("clipshot-pill");
@@ -211,12 +213,22 @@ impl Chrome {
         hint.add_css_class("clipshot-osd");
         hint.add_css_class("clipshot-hint");
         hint.set_can_target(false);
-        let hint_ready = hint_row(&[
-            (&[], "Drag to select"),
-            (&["F"], "Full screen"),
-            (&["?"], "Shortcuts"),
-            (&["Esc"], "Cancel"),
-        ]);
+        let hint_ready = if windows {
+            hint_row(&[
+                (&[], "Drag to select"),
+                (&[], "Click a window to select it"),
+                (&["F"], "Full screen"),
+                (&["?"], "Shortcuts"),
+                (&["Esc"], "Cancel"),
+            ])
+        } else {
+            hint_row(&[
+                (&[], "Drag to select"),
+                (&["F"], "Full screen"),
+                (&["?"], "Shortcuts"),
+                (&["Esc"], "Cancel"),
+            ])
+        };
         let hint_selected = hint_row(&[
             (&["Enter"], default_label),
             (&["Ctrl", "S"], "Save"),
@@ -381,7 +393,26 @@ impl Chrome {
                 self.layer.move_(&self.pill, at.x, at.y);
                 self.pill.set_visible(!text.is_empty());
             }
-            None => self.pill.set_visible(false),
+            // A hovered window: its app and size in its top-left corner
+            // (mockup "Window outline").
+            None => match state.hovered() {
+                Some((r, w)) => {
+                    let global = r.translate(scene.monitor.logical.x, scene.monitor.logical.y);
+                    let size = scene
+                        .map
+                        .crop(global)
+                        .map(|c| format!("{}\u{2009}×\u{2009}{}", c.w, c.h))
+                        .unwrap_or_default();
+                    self.pill
+                        .set_text(&format!("{}   {size}", state.window_name(w)));
+                    let m = measure(&self.pill);
+                    let x = (r.x + 8.0).min(bounds.right() - m.w - 8.0).max(bounds.x);
+                    let y = (r.y + 8.0).min(bounds.bottom() - m.h - 8.0).max(bounds.y);
+                    self.layer.move_(&self.pill, x, y);
+                    self.pill.set_visible(true);
+                }
+                None => self.pill.set_visible(false),
+            },
         }
 
         // Magnifier caption: pointer position in image pixels and colour.

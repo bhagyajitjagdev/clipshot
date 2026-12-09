@@ -53,6 +53,7 @@ const SURFACES: &[&str] = &[
     "overlay-ghost",
     "overlay-contrast",
     "overlay-2x",
+    "overlay-window",
     "history",
     "first-run",
     "prefs-general",
@@ -194,6 +195,7 @@ fn build(surface: &str) -> Option<Built> {
             overlay_surface(|st| st.selection.set_ghost(Some(PRESET_SELECTED)), None)
         }
         "overlay-2x" => overlay_2x(),
+        "overlay-window" => overlay_window(),
         "overlay-contrast" => {
             if let Some(settings) = gtk::Settings::default() {
                 settings.set_gtk_interface_contrast(gtk::InterfaceContrast::More);
@@ -275,11 +277,17 @@ fn overlay_surface(
     setup: impl FnOnce(&mut crate::overlay::ViewState),
     check: Option<OverlayCheck>,
 ) -> Option<Built> {
+    overlay_surface_with(crate::overlay::Options::default(), setup, check)
+}
+
+fn overlay_surface_with(
+    options: crate::overlay::Options,
+    setup: impl FnOnce(&mut crate::overlay::ViewState),
+    check: Option<OverlayCheck>,
+) -> Option<Built> {
     let frame = crate::overlay::fixture::frame()?;
     let monitors = crate::platform::monitors::current_with_gdk();
-    let overlay =
-        crate::overlay::Overlay::new(frame, monitors, crate::overlay::Options::default(), |_| {})
-            .ok()?;
+    let overlay = crate::overlay::Overlay::new(frame, monitors, options, |_| {}).ok()?;
     overlay.wait_for_pixels();
     overlay.with_first_state(setup);
     let window = overlay.first_window()?;
@@ -305,6 +313,66 @@ fn select(state: &mut crate::overlay::ViewState, r: clipshot_core::geometry::Rec
     sel.motion(Point::new(r.right(), r.bottom()), Modifiers::NONE);
     sel.release(Point::new(r.right(), r.bottom()), Modifiers::NONE);
     state.settle();
+}
+
+/// The mockup's windows, bottom to top, as the extension would list them.
+fn fixture_windows() -> Vec<clipshot_core::windows::WindowInfo> {
+    use clipshot_core::geometry::Rect;
+    [
+        (1, "org.gnome.Nautilus", Rect::new(60.0, 72.0, 560.0, 392.0)),
+        (2, "org.gnome.Ptyxis", Rect::new(96.0, 420.0, 440.0, 250.0)),
+        (
+            3,
+            "org.gnome.TextEditor",
+            Rect::new(560.0, 150.0, 640.0, 470.0),
+        ),
+    ]
+    .into_iter()
+    .map(|(id, app, rect)| clipshot_core::windows::WindowInfo {
+        id,
+        app_id: app.to_owned(),
+        rect,
+        on_current_workspace: true,
+        minimized: false,
+        monitor: 0,
+    })
+    .collect()
+}
+
+/// The pointer over the Text Editor window: it is outlined and left clear,
+/// the rest shaded (CF-18, task 6.3).
+fn overlay_window() -> Option<Built> {
+    use clipshot_core::geometry::Point;
+    let options = crate::overlay::Options {
+        windows: fixture_windows(),
+        ..crate::overlay::Options::default()
+    };
+    overlay_surface_with(
+        options,
+        |st| st.pointer = Some(Point::new(900.0, 400.0)),
+        Some(Box::new(|_, texture| {
+            let fixture = crate::overlay::fixture::frame().ok_or("no fixture")?;
+            let want = crate::save::download(&fixture).map_err(|e| e.to_string())?;
+            let got = crate::save::download(texture).map_err(|e| e.to_string())?;
+            // Inside the window (away from the label): the capture as is.
+            for (x, y) in [(700, 450), (1100, 600), (600, 300)] {
+                if got.pixel(x, y) != want.pixel(x, y) {
+                    return Err(format!("({x}, {y}) inside the window is not clear"));
+                }
+            }
+            // Outside: the 20% Ready shade.
+            for (x, y) in [(1250, 30), (30, 700), (300, 30)] {
+                let (g, w) = (got.pixel(x, y), want.pixel(x, y));
+                let shaded = |c: u8| (f64::from(c) * 0.8).round() as i32;
+                if (i32::from(g.r) - shaded(w.r)).abs() > 2
+                    || (i32::from(g.g) - shaded(w.g)).abs() > 2
+                {
+                    return Err(format!("({x}, {y}) outside the window is not shaded"));
+                }
+            }
+            Ok("Text Editor window outlined and clear, the rest shaded".to_owned())
+        })),
+    )
 }
 
 /// The overlay as GTK draws it on a 200% monitor: a 2560x1440 frame on a

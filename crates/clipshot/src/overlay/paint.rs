@@ -72,9 +72,18 @@ pub fn paint(s: &gtk::Snapshot, scene: &Scene, state: &ViewState, w: f32, h: f32
         .rect()
         .filter(|_| state.selection.state() != selection::State::Ready);
     // Shade: 20% everywhere when ready, 50% outside the selection, cross-faded.
+    // A hovered window stays clear, with a dashed outline (CF-18).
     let t = state.shade.clamp(0.0, 1.0) as f32;
+    let hovered = state.hovered().map(|(r, _)| r);
     if t < 1.0 {
-        s.append_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.2 * (1.0 - t)), &all);
+        let ready = gdk::RGBA::new(0.0, 0.0, 0.0, 0.2 * (1.0 - t));
+        match hovered {
+            Some(r) => shade_around(s, r, &ready, w, h),
+            None => s.append_color(&ready, &all),
+        }
+    }
+    if let Some(r) = hovered {
+        paint_window_outline(s, r);
     }
     if let Some(r) = selection.filter(|_| t > 0.0) {
         let shade = gdk::RGBA::new(0.0, 0.0, 0.0, 0.5 * t);
@@ -113,6 +122,35 @@ pub fn paint(s: &gtk::Snapshot, scene: &Scene, state: &ViewState, w: f32, h: f32
         paint_loupe(s, scene, p, Rect::new(0.0, 0.0, f64::from(w), f64::from(h)));
     }
     s.pop();
+}
+
+/// Shades everything but `r`.
+fn shade_around(s: &gtk::Snapshot, r: Rect, color: &gdk::RGBA, w: f32, h: f32) {
+    let (x0, y0, x1, y1) = (r.x as f32, r.y as f32, r.right() as f32, r.bottom() as f32);
+    for band in [
+        graphene::Rect::new(0.0, 0.0, w, y0),
+        graphene::Rect::new(0.0, y1, w, h - y1),
+        graphene::Rect::new(0.0, y0, x0, y1 - y0),
+        graphene::Rect::new(x1, y0, w - x1, y1 - y0),
+    ] {
+        if band.width() > 0.0 && band.height() > 0.0 {
+            s.append_color(color, &band);
+        }
+    }
+}
+
+/// A hovered window: a 2 px dashed white outline just inside its edge and
+/// a 1 px dark line outside it, so it shows on light and dark windows
+/// (mockup "Window outline").
+fn paint_window_outline(s: &gtk::Snapshot, r: Rect) {
+    let outer = gsk::PathBuilder::new();
+    outer.add_rect(&rect(r.inflate(0.5)));
+    s.append_stroke(&outer.to_path(), &gsk::Stroke::new(1.0), &OUTLINE);
+    let inner = gsk::PathBuilder::new();
+    inner.add_rect(&rect(r.inflate(-1.0)));
+    let dashed = gsk::Stroke::new(2.0);
+    dashed.set_dash(&[6.0, 4.0]);
+    s.append_stroke(&inner.to_path(), &dashed, &WHITE);
 }
 
 /// Draws the frame so that one image pixel lands on one device pixel on a

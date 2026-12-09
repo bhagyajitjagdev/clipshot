@@ -348,12 +348,27 @@ fn capture(gs: Option<&gio::Settings>) -> adw::PreferencesPage {
     page.add(&selection);
 
     let windows = group("Windows", "");
-    windows.add(&switch(
-        gs,
-        "outline-windows",
-        "Outline Windows on Hover",
-        "",
-    ));
+    let outlines = switch(gs, "outline-windows", "Outline Windows on Hover", "");
+    // Turning it on also enables the extension when it is installed but
+    // off, then reports what the extension says (X-03).
+    outlines.connect_active_notify(|row| {
+        if !row.is_active() {
+            return;
+        }
+        let row = row.downgrade();
+        glib::spawn_future_local(async move {
+            let before = caps::Caps::probe().await;
+            if before.extension.state == caps::ExtensionState::Inactive {
+                let ok = caps::enable_extension().await;
+                log::info!("enabling the Clipshot Shell extension: {ok}");
+            }
+            let after = caps::Caps::probe().await;
+            if let Some(row) = row.upgrade() {
+                row.set_subtitle(outline_subtitle(&after));
+            }
+        });
+    });
+    windows.add(&outlines);
     page.add(&windows);
 
     let timer = group("Timer", "");
@@ -563,13 +578,24 @@ fn apply_caps(dialog: &adw::PreferencesDialog, caps: &caps::Caps) {
             } else {
                 "Needs the AppIndicator extension"
             }),
-            "outline-windows" => row.set_subtitle(match caps.extension.state {
-                caps::ExtensionState::Active => "Clipshot Shell extension is active",
-                caps::ExtensionState::Inactive => "Log out and back in to finish turning this on",
-                _ => "Needs the Clipshot Shell extension",
-            }),
+            "outline-windows" => row.set_subtitle(outline_subtitle(caps)),
             _ => {}
         }
+    }
+}
+
+/// What the Clipshot Shell extension's state means for outlines (X-03).
+fn outline_subtitle(caps: &caps::Caps) -> &'static str {
+    match caps.extension.state {
+        caps::ExtensionState::Active => "Clipshot Shell extension is active",
+        caps::ExtensionState::Inactive => {
+            "The Clipshot Shell extension is off, or needs a log out and in"
+        }
+        caps::ExtensionState::OutOfDate => {
+            "The Clipshot Shell extension does not support this GNOME version"
+        }
+        caps::ExtensionState::Error => "The Clipshot Shell extension failed to start",
+        _ => "Needs the Clipshot Shell extension, which is not installed",
     }
 }
 

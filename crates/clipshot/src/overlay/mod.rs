@@ -91,6 +91,9 @@ pub struct Options {
     /// The previous selection (connector, global logical rectangle), shown
     /// as an outline that Enter reuses (OV-27).
     pub ghost: Option<(String, Rect)>,
+    /// Windows from the Clipshot Shell extension, bottom to top, in global
+    /// logical coordinates; empty without the extension (CF-18, X-04).
+    pub windows: Vec<clipshot_core::windows::WindowInfo>,
 }
 
 impl Default for Options {
@@ -105,6 +108,7 @@ impl Default for Options {
             hints: true,
             capture_on_release: false,
             ghost: None,
+            windows: Vec::new(),
         }
     }
 }
@@ -146,6 +150,12 @@ pub struct ViewState {
     pub sheet_open: bool,
     /// The system asks for high contrast: thicker border and rings (F-04).
     pub high_contrast: bool,
+    /// Windows on this monitor's coordinates, bottom to top (CF-18).
+    pub windows: Vec<clipshot_core::windows::WindowInfo>,
+    /// App names for the window label, by application ID.
+    pub names: std::collections::HashMap<String, String>,
+    /// This monitor, in its own coordinates.
+    pub bounds: Rect,
 }
 
 impl ViewState {
@@ -170,6 +180,29 @@ impl ViewState {
             selection::State::Selected => false,
         };
         wanted && phase && !self.over_chrome
+    }
+
+    /// The window under the pointer while aiming, with its rectangle
+    /// clamped to this monitor (CF-18).
+    pub fn hovered(&self) -> Option<(Rect, &clipshot_core::windows::WindowInfo)> {
+        if self.selection.state() != selection::State::Ready
+            || self.over_chrome
+            || self.sheet_open
+            || self.menu_open
+        {
+            return None;
+        }
+        let p = self.pointer?;
+        clipshot_core::windows::window_at(&self.windows, p, self.bounds, crate::config::APP_ID)
+            .map(|(w, r)| (r, w))
+    }
+
+    /// The label on a hovered window: its app's name.
+    pub fn window_name(&self, w: &clipshot_core::windows::WindowInfo) -> String {
+        self.names
+            .get(&w.app_id)
+            .cloned()
+            .unwrap_or_else(|| w.app_id.clone())
     }
 
     /// Where the shade animation is heading.
@@ -418,6 +451,25 @@ fn build_view(
         hints: options.hints,
         sheet_open: false,
         high_contrast: adw::StyleManager::default().is_high_contrast(),
+        windows: options
+            .windows
+            .iter()
+            .map(|w| clipshot_core::windows::WindowInfo {
+                rect: w.rect.translate(-monitor.logical.x, -monitor.logical.y),
+                ..w.clone()
+            })
+            .collect(),
+        names: options
+            .windows
+            .iter()
+            .map(|w| {
+                (
+                    w.app_id.clone(),
+                    crate::platform::windows::app_name(&w.app_id),
+                )
+            })
+            .collect(),
+        bounds,
     };
     view_state.settle();
     let state = Rc::new(RefCell::new(view_state));
@@ -456,7 +508,11 @@ fn build_view(
             }
         })
     };
-    let chrome = Chrome::new(options.default_action, on_action);
+    let chrome = Chrome::new(
+        options.default_action,
+        !options.windows.is_empty(),
+        on_action,
+    );
     let root = gtk::Overlay::new();
     root.set_child(Some(&canvas));
     root.add_overlay(&chrome.layer);
@@ -583,9 +639,12 @@ fn install_input(
             let mut st = state.borrow_mut();
             // A press anywhere outside the menu closes it.
             st.menu_open = false;
+            // A click without a drag on an outlined window selects it.
+            st.pointer = Some(Point::new(x, y));
+            let hover = st.hovered().map(|(r, _)| r);
             let out = st
                 .selection
-                .press(Point::new(x, y), Button::Primary, mods, None);
+                .press(Point::new(x, y), Button::Primary, mods, hover);
             drop(st);
             handle(out);
         });

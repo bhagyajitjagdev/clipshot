@@ -304,6 +304,28 @@ async fn extension(bus: &gio::DBusConnection) -> Extension {
     Extension { state, on_bus }
 }
 
+/// Enables the Clipshot Shell extension, as `gnome-extensions enable`
+/// does (X-03). GNOME loads a newly installed extension only after a log
+/// out and in, so this succeeds once the Shell knows it.
+pub async fn enable_extension() -> bool {
+    let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await else {
+        return false;
+    };
+    call(
+        &bus,
+        "org.gnome.Shell",
+        "/org/gnome/Shell",
+        "org.gnome.Shell.Extensions",
+        "EnableExtension",
+        Some(&(EXTENSION_UUID,).to_variant()),
+        false,
+    )
+    .await
+    .and_then(|r| r.try_child_value(0))
+    .and_then(|v| v.get::<bool>())
+    .unwrap_or(false)
+}
+
 async fn shell_version(bus: &gio::DBusConnection) -> Option<String> {
     get_property(
         bus,

@@ -334,7 +334,12 @@ fn show_in_files(uri: String) {
     });
 }
 
-fn open_overlay(shared: &Rc<Shared>, frame: Rc<Frame>, full_screen: bool) {
+fn open_overlay(
+    shared: &Rc<Shared>,
+    frame: Rc<Frame>,
+    full_screen: bool,
+    windows: Vec<clipshot_core::windows::WindowInfo>,
+) {
     let Some(app) = shared.app() else {
         return;
     };
@@ -353,6 +358,7 @@ fn open_overlay(shared: &Rc<Shared>, frame: Rc<Frame>, full_screen: bool) {
             .remember_last_selection()
             .then(|| shared.settings.last_selection())
             .flatten(),
+        windows,
     };
     let on_event = {
         let shared = Rc::downgrade(shared);
@@ -495,7 +501,17 @@ fn start_capture(shared: &Rc<Shared>, full_screen: bool) {
     }
     let shared = Rc::clone(shared);
     glib::spawn_future_local(async move {
-        let result = shared.capturer.capture().await;
+        // Window positions are read at the same moment as the capture, so
+        // the outlines match the picture (CF-18).
+        let outlines = shared.settings.outline_windows();
+        let windows = async move {
+            if outlines {
+                platform::windows::list().await
+            } else {
+                None
+            }
+        };
+        let (result, windows) = futures_util::join!(shared.capturer.capture(), windows);
         shared.capturing.set(false);
         match result {
             Ok(frame) => {
@@ -505,7 +521,11 @@ fn start_capture(shared: &Rc<Shared>, full_screen: bool) {
                     frame.texture.height(),
                     frame.elapsed.as_millis()
                 );
-                open_overlay(&shared, Rc::new(frame), full_screen);
+                let windows = windows.unwrap_or_default();
+                if outlines {
+                    log::info!("{} windows to outline", windows.len());
+                }
+                open_overlay(&shared, Rc::new(frame), full_screen, windows);
             }
             Err(err) => {
                 log::info!("{}", err.detail());
