@@ -24,6 +24,15 @@ pub mod action {
     pub const SHOW_HISTORY: &str = "show-history";
     pub const PREFERENCES: &str = "preferences";
     pub const QUIT: &str = "quit";
+    // Targets of notification buttons.
+    pub const OPEN_FILE: &str = "open-file";
+    pub const SHOW_IN_FILES: &str = "show-in-files";
+    pub const ANNOTATE_FILE: &str = "annotate-file";
+    pub const ANNOTATE_LAST: &str = "annotate-last";
+    pub const SAVE_LAST: &str = "save-last";
+    pub const CANCEL_DELAY: &str = "cancel-delay";
+    /// Sends a sample notification; for `--self-test notify`.
+    pub const SAMPLE_NOTIFICATION: &str = "sample-notification";
 }
 
 /// Oldest toolkit versions the app supports (F-02). The Cargo features
@@ -99,7 +108,79 @@ fn install_actions(app: &adw::Application, shared: &Rc<Shared>) {
             not_built_yet(action::PREFERENCES, "Phase 5")
         }),
         entry(action::QUIT, quit),
+        entry(action::ANNOTATE_LAST, |_| {
+            not_built_yet(action::ANNOTATE_LAST, "Phase 4")
+        }),
+        entry(action::SAVE_LAST, save_last),
+        entry(action::CANCEL_DELAY, |_| {
+            not_built_yet(action::CANCEL_DELAY, "task 3.9")
+        }),
     ]);
+    let with_string = |name: &'static str, run: fn(&Rc<Shared>, String)| {
+        let shared = Rc::clone(shared);
+        gio::ActionEntry::builder(name)
+            .parameter_type(Some(glib::VariantTy::STRING))
+            .activate(move |_: &adw::Application, _, param| {
+                if let Some(value) = param.and_then(|p| p.get::<String>()) {
+                    run(&shared, value);
+                }
+            })
+            .build()
+    };
+    app.add_action_entries([
+        with_string(action::OPEN_FILE, |_, uri| open_uri(uri)),
+        with_string(action::SHOW_IN_FILES, |_, uri| show_in_files(uri)),
+        with_string(action::ANNOTATE_FILE, |_, _| {
+            not_built_yet(action::ANNOTATE_FILE, "Phase 4")
+        }),
+        with_string(action::SAMPLE_NOTIFICATION, |shared, kind| {
+            let shared = Rc::clone(shared);
+            glib::spawn_future_local(async move {
+                if let Some(app) = shared.app()
+                    && !notify::sample(&app, &kind).await
+                {
+                    eprintln!("clipshot: unknown sample notification {kind:?}");
+                }
+            });
+        }),
+    ]);
+}
+
+/// Opens a file in its default app (a notification's default action).
+fn open_uri(uri: String) {
+    glib::spawn_future_local(async move {
+        let context = gtk::gdk::Display::default().map(|d| d.app_launch_context());
+        if let Err(err) = gio::AppInfo::launch_default_for_uri_future(&uri, context.as_ref()).await
+        {
+            eprintln!("clipshot: cannot open {uri}: {err}");
+        }
+    });
+}
+
+/// Shows a file selected in the file manager, or opens its folder when no
+/// file manager answers.
+fn show_in_files(uri: String) {
+    glib::spawn_future_local(async move {
+        let shown = match gio::bus_get_future(gio::BusType::Session).await {
+            Ok(bus) => bus
+                .call_future(
+                    Some("org.freedesktop.FileManager1"),
+                    "/org/freedesktop/FileManager1",
+                    "org.freedesktop.FileManager1",
+                    "ShowItems",
+                    Some(&(vec![uri.clone()], "").to_variant()),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    5000,
+                )
+                .await
+                .is_ok(),
+            Err(_) => false,
+        };
+        if !shown && let Some(folder) = gio::File::for_uri(&uri).parent() {
+            open_uri(folder.uri().to_string());
+        }
+    });
 }
 
 /// Captures the whole desktop. Until the overlay exists (Phase 3) the frame
@@ -122,8 +203,38 @@ fn capture_screen(shared: &Rc<Shared>) {
             Err(err) => {
                 eprintln!("clipshot: {}", err.detail());
                 if let Some(app) = shared.app() {
-                    notify::capture_failed(&app, &err);
+                    notify::failed(&app, "Screenshot Failed", err.sentence());
                 }
+            }
+        }
+    });
+}
+
+/// Saves the latest capture (the Copied notification's Save button).
+fn save_last(shared: &Rc<Shared>) {
+    let Some(frame) = shared.last_frame.borrow().clone() else {
+        return;
+    };
+    let shared = Rc::clone(shared);
+    glib::spawn_future_local(async move {
+        let options = save::Options {
+            dir: save::default_folder(),
+            pattern: clipshot_core::naming::DEFAULT_PATTERN.to_owned(),
+            if_exists: clipshot_core::naming::IfExists::AddNumber,
+            counter: 0,
+        };
+        let result = save::save(frame.texture.clone(), None, options).await;
+        let Some(app) = shared.app() else {
+            return;
+        };
+        match result {
+            Ok(saved) => {
+                let thumb = notify::thumbnail(frame.texture.clone()).await;
+                notify::saved(&app, &saved.path, false, thumb.as_ref());
+            }
+            Err(err) => {
+                eprintln!("clipshot: save failed: {err}");
+                notify::failed(&app, "Screenshot Not Saved", &err.sentence());
             }
         }
     });
@@ -139,11 +250,17 @@ async fn copy_frame(shared: &Rc<Shared>, frame: &Frame) {
         Err(e) => Err((e.sentence(), e.to_string())),
     };
     match result {
-        Ok(()) => eprintln!("clipshot: copied the capture"),
+        Ok(()) => {
+            eprintln!("clipshot: copied the capture");
+            let thumb = notify::thumbnail(frame.texture.clone()).await;
+            if let Some(app) = shared.app() {
+                notify::copied(&app, thumb.as_ref());
+            }
+        }
         Err((sentence, detail)) => {
             eprintln!("clipshot: copy failed: {detail}");
             if let Some(app) = shared.app() {
-                notify::action_failed(&app, "Screenshot Not Copied", &sentence);
+                notify::failed(&app, "Screenshot Not Copied", &sentence);
             }
         }
     }

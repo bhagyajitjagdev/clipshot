@@ -90,7 +90,6 @@ fn file_name(path: &Path) -> String {
 }
 
 /// `~/Pictures/Screenshots`, or `~/Screenshots` without a Pictures folder.
-#[allow(dead_code, reason = "the settings use it from task 2.8")]
 pub fn default_folder() -> PathBuf {
     glib::user_special_dir(glib::UserDirectory::Pictures)
         .unwrap_or_else(glib::home_dir)

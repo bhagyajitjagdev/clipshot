@@ -34,6 +34,8 @@ pub enum SelfTest {
     Capture { out: PathBuf },
     /// Crops a fixture image and saves it into DIR with the default name.
     Save { dir: PathBuf },
+    /// Asks the running app (starting it if needed) for a sample notification.
+    Notify { kind: String },
 }
 
 /// Help text for the commands above, shown by `--help` next to the
@@ -107,6 +109,26 @@ pub fn run(command: Command) -> glib::ExitCode {
 
 fn self_test(test: SelfTest) -> glib::ExitCode {
     match test {
+        SelfTest::Notify { kind } => {
+            const KINDS: &[&str] = &["saved", "saved-copied", "copied", "countdown", "failed"];
+            if !KINDS.contains(&kind.as_str()) {
+                eprintln!(
+                    "clipshot: unknown notification {kind:?}; known: {}",
+                    KINDS.join(", ")
+                );
+                return glib::ExitCode::FAILURE;
+            }
+            match activate_remote(
+                crate::app::action::SAMPLE_NOTIFICATION,
+                Some(kind.to_variant()),
+            ) {
+                Ok(()) => glib::ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("clipshot: cannot reach the app: {err}");
+                    glib::ExitCode::FAILURE
+                }
+            }
+        }
         SelfTest::Save { dir } => {
             // A 640x400 gradient, cropped to an odd-sized area.
             let (w, h) = (640u32, 400u32);
@@ -179,6 +201,31 @@ fn self_test(test: SelfTest) -> glib::ExitCode {
     }
 }
 
+/// Runs an action in the app over D-Bus, starting it if needed.
+fn activate_remote(action: &str, param: Option<glib::Variant>) -> Result<(), glib::Error> {
+    use gtk::gio;
+    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)?;
+    let path = format!("/{}", config::APP_ID.replace('.', "/"));
+    let params: Vec<glib::Variant> = param.into_iter().collect();
+    let platform_data = glib::VariantDict::new(None).end();
+    bus.call_sync(
+        Some(config::APP_ID),
+        &path,
+        "org.freedesktop.Application",
+        "ActivateAction",
+        Some(&glib::Variant::tuple_from_iter([
+            action.to_variant(),
+            params.to_variant(),
+            platform_data,
+        ])),
+        None,
+        gio::DBusCallFlags::NONE,
+        10_000,
+        gio::Cancellable::NONE,
+    )?;
+    Ok(())
+}
+
 fn version_line() -> String {
     if config::is_devel() {
         format!(
@@ -217,7 +264,15 @@ pub fn parse(args: &[OsString]) -> Result<Option<Command>, String> {
             [test, dir] if test == "save" => Ok(Some(Command::SelfTest(SelfTest::Save {
                 dir: PathBuf::from(dir),
             }))),
-            _ => Err("usage: clipshot --self-test capture OUT.png | save DIR".to_owned()),
+            [test, kind] if test == "notify" => Ok(Some(Command::SelfTest(SelfTest::Notify {
+                kind: kind
+                    .to_str()
+                    .ok_or("the kind is not valid text")?
+                    .to_owned(),
+            }))),
+            _ => Err(
+                "usage: clipshot --self-test capture OUT.png | save DIR | notify KIND".to_owned(),
+            ),
         },
         "--dump-ui" => match rest {
             [surface, out] => Ok(Some(Command::DumpUi {

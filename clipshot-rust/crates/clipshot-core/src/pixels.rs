@@ -154,6 +154,46 @@ impl Image {
         }
     }
 
+    /// A smaller copy that fits in `max` x `max`, each pixel the average of
+    /// the area it covers. Images already small enough are copied as is.
+    pub fn scaled_to_fit(&self, max: u32) -> Image {
+        let max = max.max(1);
+        if self.width <= max && self.height <= max {
+            return self.clone();
+        }
+        let k = f64::from(max) / f64::from(self.width.max(self.height));
+        let w = ((f64::from(self.width) * k).round() as u32).max(1);
+        let h = ((f64::from(self.height) * k).round() as u32).max(1);
+        let mut out = Image::new(w, h);
+        for ty in 0..h {
+            let y0 = (u64::from(ty) * u64::from(self.height) / u64::from(h)) as u32;
+            let y1 = ((u64::from(ty + 1) * u64::from(self.height)).div_ceil(u64::from(h)) as u32)
+                .min(self.height);
+            for tx in 0..w {
+                let x0 = (u64::from(tx) * u64::from(self.width) / u64::from(w)) as u32;
+                let x1 = ((u64::from(tx + 1) * u64::from(self.width)).div_ceil(u64::from(w))
+                    as u32)
+                    .min(self.width);
+                let mut sum = [0u64; 4];
+                for y in y0..y1 {
+                    let row = self.offset(x0, y);
+                    for px in self.data[row..row + (x1 - x0) as usize * 4]
+                        .as_chunks::<4>()
+                        .0
+                    {
+                        for (s, v) in sum.iter_mut().zip(px) {
+                            *s += u64::from(*v);
+                        }
+                    }
+                }
+                let n = u64::from((x1 - x0) * (y1 - y0)).max(1);
+                let [r, g, b, a] = sum.map(|s| ((s + n / 2) / n) as u8);
+                out.set_pixel(tx, ty, Rgba { r, g, b, a });
+            }
+        }
+        out
+    }
+
     /// Fills `r` with one colour (solid redaction).
     pub fn fill(&mut self, r: PixelRect, color: Rgba) {
         let Some(r) = self.clamp_rect(r) else {
@@ -564,6 +604,27 @@ mod tests {
         // Outside the area nothing changes.
         assert_eq!(img.pixel(9, 10), before.pixel(9, 10));
         assert_eq!(img.pixel(20, 4), before.pixel(20, 4));
+    }
+
+    #[test]
+    fn scaling_down_keeps_aspect_and_averages() {
+        let img = Image::filled(1000, 500, YELLOW);
+        let small = img.scaled_to_fit(96);
+        assert_eq!((small.width(), small.height()), (96, 48));
+        assert_eq!(small.pixel(50, 20), YELLOW);
+        // Black and white columns average to grey.
+        let mut stripes = Image::new(4, 2);
+        for x in 0..4 {
+            for y in 0..2 {
+                stripes.set_pixel(x, y, if x % 2 == 0 { BLACK } else { WHITE });
+            }
+        }
+        let p = stripes.scaled_to_fit(2).pixel(0, 0);
+        assert_eq!((p.r, p.a), (128, 255));
+        // Small images are not enlarged.
+        assert_eq!(Image::new(20, 10).scaled_to_fit(96).width(), 20);
+        let tall = Image::new(30, 3000).scaled_to_fit(96);
+        assert_eq!((tall.width(), tall.height()), (1, 96));
     }
 
     #[test]
