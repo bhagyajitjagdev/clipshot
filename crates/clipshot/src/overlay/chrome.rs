@@ -67,7 +67,7 @@ pub struct Report {
 }
 
 /// The cheat sheet: the overlay's whole key map (OV-21).
-const SHEET: [(&str, &str); 20] = [
+const SHEET: [(&str, &str); 21] = [
     ("Drag", "Draw a selection"),
     ("Drag inside, on a handle", "Move, resize"),
     ("Shift while drawing", "Square"),
@@ -83,6 +83,7 @@ const SHEET: [(&str, &str); 20] = [
     ("F, Ctrl+A", "Whole screen"),
     ("Delete", "Clear the selection"),
     ("Z", "Magnifier"),
+    ("C, Shift+C", "Copy the colour under it"),
     ("G", "Guides"),
     ("Tab", "Toolbar buttons"),
     ("Right-click", "Clear, then cancel"),
@@ -455,9 +456,10 @@ impl Chrome {
                     self.caption.set_visible(false);
                     return;
                 };
-                let text = match pixels {
-                    Some(img) => format!("{ix}, {iy}   {}", colour_hex(img.pixel(ix, iy))),
-                    None => format!("{ix}, {iy}"),
+                let text = match (&state.copied_colour, pixels) {
+                    (Some(c), _) => format!("Copied {c}"),
+                    (None, Some(img)) => format!("{ix}, {iy}   {}", colour_hex(img.pixel(ix, iy))),
+                    (None, None) => format!("{ix}, {iy}"),
                 };
                 self.caption.set_text(&text);
                 let size = measure(&self.caption);

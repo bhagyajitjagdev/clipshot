@@ -163,6 +163,9 @@ pub struct ViewState {
     pub names: std::collections::HashMap<String, String>,
     /// This monitor, in its own coordinates.
     pub bounds: Rect,
+    /// The colour just copied from the magnifier, shown in its caption
+    /// until the pointer moves (CF-09).
+    pub copied_colour: Option<String>,
 }
 
 impl ViewState {
@@ -478,6 +481,7 @@ fn build_view(
             })
             .collect(),
         bounds,
+        copied_colour: None,
     };
     view_state.settle();
     let state = Rc::new(RefCell::new(view_state));
@@ -756,6 +760,9 @@ fn install_input(
             let Ok(mut st) = state.try_borrow_mut() else {
                 return;
             };
+            if st.pointer != Some(p) {
+                st.copied_colour = None;
+            }
             st.pointer = Some(p);
             st.over_chrome = over;
             st.shift_held = c
@@ -841,6 +848,31 @@ fn install_input(
                 drop(st);
                 redraw();
                 return glib::Propagation::Stop;
+            }
+            // C copies the colour under the magnifier, Shift+C as rgb()
+            // (CF-09).
+            if !m.ctrl && key == Key::Char('c') {
+                let target = {
+                    let st = state.borrow();
+                    st.pointer.filter(|_| st.loupe_visible())
+                };
+                if let (Some(p), Some(inner)) = (target, weak_keys.upgrade())
+                    && let Some(text) = colour_text(&inner, index, p, m.shift)
+                {
+                    if let Some(view) = inner.views.borrow().get(index) {
+                        let set = crate::platform::clipboard::writer(Some(&view.window))
+                            .set_text(text.clone());
+                        glib::spawn_future_local(async move {
+                            if let Err(e) = set.await {
+                                log::warn!("colour not copied: {}", e.detail());
+                            }
+                        });
+                    }
+                    log::info!("copied the colour {text}");
+                    state.borrow_mut().copied_colour = Some(text);
+                    redraw();
+                    return glib::Propagation::Stop;
+                }
             }
             let out = state.borrow_mut().selection.key_press(key, m);
             let used = out != Outcome::Ignored;
@@ -1067,6 +1099,23 @@ fn run(inner: &Rc<Inner>, index: usize, action: Action) {
 }
 
 /// The pixels of `crop` as a texture of their own.
+/// The frame's colour at `p` on monitor `index`, as `#RRGGBB` or, with
+/// `rgb`, as `rgb(r, g, b)`.
+fn colour_text(inner: &Rc<Inner>, index: usize, p: Point, rgb: bool) -> Option<String> {
+    let origin = inner.views.borrow().get(index)?.scene.monitor.logical;
+    let (x, y) = inner.map.pixel_at(p.offset(origin.x, origin.y))?;
+    if inner.pixels.borrow().is_none() {
+        let image = crate::save::download(&inner.frame).ok()?;
+        inner.pixels.replace(Some(image));
+    }
+    let c = inner.pixels.borrow().as_ref()?.pixel(x, y);
+    Some(if rgb {
+        format!("rgb({}, {}, {})", c.r, c.g, c.b)
+    } else {
+        format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
+    })
+}
+
 fn selected_pixels(inner: &Rc<Inner>, crop: PixelRect) -> Option<gdk::Texture> {
     if inner.pixels.borrow().is_none() {
         // The background download has not finished; do it now.

@@ -54,6 +54,7 @@ const SURFACES: &[&str] = &[
     "overlay-contrast",
     "overlay-2x",
     "overlay-window",
+    "overlay-colour",
     "history",
     "first-run",
     "prefs-general",
@@ -248,6 +249,15 @@ fn build(surface: &str) -> Option<Built> {
         "overlay-magnifier" => overlay_surface(
             |st| {
                 st.pointer = Some(MAGNIFIER_POINTER);
+                st.settle();
+            },
+            Some(Box::new(|_, t| check_magnifier(t))),
+        ),
+        // After C over the blue swatch (CF-09).
+        "overlay-colour" => overlay_surface(
+            |st| {
+                st.pointer = Some(MAGNIFIER_POINTER);
+                st.copied_colour = Some("#3584E4".to_owned());
                 st.settle();
             },
             Some(Box::new(|_, t| check_magnifier(t))),
