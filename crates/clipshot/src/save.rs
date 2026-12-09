@@ -37,54 +37,48 @@ pub struct Saved {
     pub height: u32,
 }
 
-/// Encodes in `format`; JPEG and WebP through GdkPixbuf at `quality`
-/// (W-07). JPEG has no transparency, so the image is laid on white.
+/// Encodes in `format` (W-07). JPEG and WebP use pure-Rust encoders, not
+/// gdk-pixbuf (L15). JPEG has no transparency, so the image is laid on
+/// white; WebP is written without loss, so quality applies to JPEG only.
 fn encode(
     texture: &gdk::Texture,
     format: ImageFormat,
     quality: u8,
 ) -> Result<glib::Bytes, SaveError> {
-    use gtk::gdk_pixbuf::{Colorspace, Pixbuf};
     if format == ImageFormat::Png {
         return Ok(texture.save_to_png_bytes());
     }
     let image = download(texture)?;
-    let (w, h) = (image.width() as i32, image.height() as i32);
-    let (data, alpha, stride) = if format == ImageFormat::Jpeg {
-        let rgb: Vec<u8> = image
-            .data()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|p| {
-                let a = u32::from(p[3]);
-                let over = |c: u8| ((u32::from(c) * a + 255 * (255 - a) + 127) / 255) as u8;
-                [over(p[0]), over(p[1]), over(p[2])]
-            })
-            .collect();
-        (rgb, false, w * 3)
-    } else {
-        (image.into_data(), true, w * 4)
-    };
-    let pixbuf = Pixbuf::from_bytes(
-        &glib::Bytes::from_owned(data),
-        Colorspace::Rgb,
-        alpha,
-        8,
-        w,
-        h,
-        stride,
-    );
-    let kind = if format == ImageFormat::Jpeg {
-        "jpeg"
-    } else {
-        "webp"
-    };
-    let q = quality.clamp(1, 100).to_string();
-    pixbuf
-        .save_to_bufferv(kind, &[("quality", q.as_str())])
-        .map(glib::Bytes::from_owned)
-        .map_err(|e| SaveError::Encode(format!("cannot write {kind}: {e}")))
+    let (w, h) = (image.width(), image.height());
+    let mut out = Vec::new();
+    match format {
+        ImageFormat::Jpeg => {
+            let rgb: Vec<u8> = image
+                .data()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| {
+                    let a = u32::from(p[3]);
+                    let over = |c: u8| ((u32::from(c) * a + 255 * (255 - a) + 127) / 255) as u8;
+                    [over(p[0]), over(p[1]), over(p[2])]
+                })
+                .collect();
+            let (w, h) = (
+                u16::try_from(w).map_err(|_| SaveError::Encode("too wide for JPEG".into()))?,
+                u16::try_from(h).map_err(|_| SaveError::Encode("too tall for JPEG".into()))?,
+            );
+            jpeg_encoder::Encoder::new(&mut out, quality.clamp(1, 100))
+                .encode(&rgb, w, h, jpeg_encoder::ColorType::Rgb)
+                .map_err(|e| SaveError::Encode(format!("cannot write JPEG: {e}")))?;
+        }
+        _ => {
+            image_webp::WebPEncoder::new(&mut out)
+                .encode(image.data(), w, h, image_webp::ColorType::Rgba8)
+                .map_err(|e| SaveError::Encode(format!("cannot write WebP: {e}")))?;
+        }
+    }
+    Ok(glib::Bytes::from_owned(out))
 }
 
 #[derive(Debug)]
@@ -342,4 +336,55 @@ fn write_file(path: &Path, png: &[u8]) -> Result<(), SaveError> {
         return Err(SaveError::Write(path.to_path_buf(), e));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn failures_read_as_one_plain_sentence() {
+        // 8.2: disk full, read-only and missing folders.
+        let full = SaveError::Write(
+            PathBuf::from("/x/a.png"),
+            std::io::Error::from_raw_os_error(28),
+        );
+        assert_eq!(
+            full.sentence(),
+            "a.png could not be written: the disk is full."
+        );
+        let ro = SaveError::Folder(PathBuf::from("/x"), std::io::Error::from_raw_os_error(30));
+        assert_eq!(
+            ro.sentence(),
+            "The folder /x cannot be used: it is read-only."
+        );
+        let gone = SaveError::Folder(PathBuf::from("/x"), std::io::Error::from_raw_os_error(2));
+        assert_eq!(
+            gone.sentence(),
+            "The folder /x cannot be used: it does not exist."
+        );
+    }
+
+    #[test]
+    fn a_failed_write_leaves_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("clipshot-ro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        let target = dir.join("shot.png");
+        let result = write_file(&target, b"png bytes");
+        let left: Vec<_> = std::fs::read_dir(&dir).expect("list").collect();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let _ = std::fs::remove_dir_all(&dir);
+        // Running as root would allow the write; then there is nothing to check.
+        if let Err(e) = result {
+            assert!(
+                e.sentence().contains("permission denied"),
+                "{}",
+                e.sentence()
+            );
+            assert!(left.is_empty(), "a half-written file was left behind");
+        }
+    }
 }

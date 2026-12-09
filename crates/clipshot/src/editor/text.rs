@@ -220,3 +220,22 @@ fn advance(layout: &pango::Layout, index: i32, trailing: i32) -> usize {
     }
     i
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_family_ending_in_a_style_word_is_kept_whole() {
+        // A11: the Python app parsed "family size" strings, so
+        // "Noto Sans Display Light 24" lost "Light".
+        let f = font("Noto Sans Display Light", 24.0, false);
+        assert_eq!(f.family().as_deref(), Some("Noto Sans Display Light"));
+        assert_eq!(f.size(), 24 * pango::SCALE);
+        assert!(f.is_size_absolute());
+        assert_eq!(
+            font("Adwaita Sans", 10.0, true).weight(),
+            pango::Weight::Bold
+        );
+    }
+}

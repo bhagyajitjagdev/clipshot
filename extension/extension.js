@@ -5,6 +5,10 @@
 // GetWindows, on its own bus name. It returns no titles or contents, and
 // offers no way to move, resize or close anything.
 //
+// PLATFORM-LIMIT(L16): GNOME loads an extension only for the Shell versions in
+// metadata.json; add each new GNOME version there at every release (X-05).
+// See docs/platform-limits.md#l16
+//
 // SPDX-License-Identifier: MIT
 
 import Gio from 'gi://Gio';

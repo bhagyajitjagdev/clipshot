@@ -873,6 +873,13 @@ impl Session {
         let (id, mut shape) = (obj.id, obj.shape.clone());
         f(&mut shape);
         self.measure(&mut shape);
+        // Text growing while typed or restyled stays inside the visible
+        // area, so none of it is cut off on export (A2).
+        if let Shape::Text { origin, extent, .. } = &mut shape {
+            let r =
+                Rect::new(origin.x, origin.y, extent.w, extent.h).move_inside(&self.visible_area());
+            *origin = Point::new(r.x, r.y);
+        }
         self.doc.set_shape(id, shape)
     }
 
@@ -1805,6 +1812,27 @@ mod tests {
         assert_eq!(first.bounds(1.0).y, 100.0, "the first stroke did not move");
         assert!(s.undo());
         assert_eq!(s.doc().objects().len(), 1);
+    }
+
+    #[test]
+    fn new_text_stays_inside_a_narrow_crop() {
+        // A2: the Python app put new text at the window's centre, outside
+        // crops narrower than about 380 px.
+        let mut s = session();
+        s.set_tool(Tool::Crop);
+        drag(&mut s, (0.0, 0.0), (500.0, 200.0));
+        s.crop_apply();
+        let area = s.visible_area();
+        assert_eq!(area.w, 300.0);
+        s.set_tool(Tool::Text);
+        click(&mut s, (790.0, 590.0));
+        s.text_insert("Hello");
+        s.finish_text();
+        let r = s
+            .selected_object()
+            .map(|o| o.shape.bounds(1.0))
+            .expect("text");
+        assert!(area.contains_rect(&r), "{r:?} not inside {area:?}");
     }
 
     #[test]

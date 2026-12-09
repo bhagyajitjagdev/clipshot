@@ -227,8 +227,8 @@ fn general(settings: &Settings, gs: Option<&gio::Settings>) -> adw::PreferencesP
     saving.add(&name_row(settings, gs));
     let format = combo(gs, "image-format", "Format", FORMATS);
     saving.add(&format);
-    // GdkPixbuf writes WebP without loss and ignores quality, so the
-    // quality applies to JPEG only (W-07).
+    // The WebP encoder writes lossless files, so the quality applies to
+    // JPEG only (W-07).
     let quality = adw::SpinRow::builder()
         .title("JPEG Quality")
         .subtitle("WebP files are saved without loss")

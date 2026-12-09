@@ -577,6 +577,9 @@ fn build_view(
             }
         });
     }
+    // PLATFORM-LIMIT(L05): no layer-shell in GNOME, so the overlay is one fullscreen window per
+    // monitor with every toolbar drawn inside it. Replace with caps.has_global("ext_zone_manager_v1")
+    // or a layer-shell global. See docs/platform-limits.md#l05
     window.fullscreen_on_monitor(&gdk_monitor);
     View {
         window,

@@ -22,6 +22,8 @@ serde_json.workspace = true
 futures-util.workspace = true
 ashpd.workspace = true
 ksni.workspace = true
+jpeg-encoder.workspace = true
+image-webp.workspace = true
 
 [build-dependencies]
 glib-build-tools = "0.22"

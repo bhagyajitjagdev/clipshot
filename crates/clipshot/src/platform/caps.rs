@@ -348,6 +348,8 @@ async fn shell_version(bus: &gio::DBusConnection) -> Option<String> {
 
 /// Whether any monitor reports an HDR colour mode, from Mutter's
 /// `GetCurrentState` (monitor property `color-mode`: 1 is BT.2100).
+// PLATFORM-LIMIT(L14): the Shell reduces HDR captures to 8-bit sRGB; Clipshot treats them as such and
+// reports HDR here. Replace when the Shell writes HDR-aware PNGs. See docs/platform-limits.md#l14
 async fn hdr(bus: &gio::DBusConnection) -> Option<bool> {
     let reply = call(
         bus,

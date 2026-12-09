@@ -143,10 +143,8 @@ async fn capture_once() -> Result<Frame, CaptureError> {
         Err(err) => return Err(classify(err)),
     };
 
-    // gio decodes the percent-escapes in the URI (C3).
     let uri = shot.uri().as_str().to_owned();
-    let path = gio::File::for_uri(&uri)
-        .path()
+    let path = portal_path(&uri)
         .ok_or_else(|| CaptureError::Failed(format!("not a local file: {uri}")))?;
     let bytes = gio::spawn_blocking(move || {
         let read = std::fs::read(&path);
@@ -171,6 +169,12 @@ async fn capture_once() -> Result<Frame, CaptureError> {
         texture,
         elapsed: start.elapsed(),
     })
+}
+
+/// The local path of the portal's `file://` URI, percent-escapes decoded,
+/// so a Pictures folder with a space or an accent works (C3).
+fn portal_path(uri: &str) -> Option<std::path::PathBuf> {
+    gio::File::for_uri(uri).path()
 }
 
 fn classify(err: ashpd::Error) -> CaptureError {
@@ -233,5 +237,22 @@ impl Capturer for Fixture {
             })
         }
         .boxed_local()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portal_uris_are_decoded() {
+        // C3: the Python app used the URI as a path.
+        assert_eq!(
+            portal_path("file:///home/me/My%20Pictures/Capture%20%C3%A9t%C3%A9.png"),
+            Some(std::path::PathBuf::from(
+                "/home/me/My Pictures/Capture été.png"
+            ))
+        );
+        assert_eq!(portal_path("https://example.com/a.png"), None);
     }
 }

@@ -12,7 +12,9 @@ pub fn disabled(widget: &impl IsA<gtk::Widget>) -> bool {
 }
 
 /// The user asked for reduced motion. The setting exists from GTK 4.22;
-/// on older GTK this is false (L15: newer calls are gated at run time).
+/// on older GTK this is false.
+// PLATFORM-LIMIT(L15): the build targets GTK 4.20, so a GTK 4.22 setting is looked up at run time.
+// Read it directly once the minimum is GTK 4.22. See docs/platform-limits.md#l15
 pub fn reduced(widget: &impl IsA<gtk::Widget>) -> bool {
     const PROPERTY: &str = "gtk-interface-reduced-motion";
     let settings = widget.settings();

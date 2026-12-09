@@ -16,6 +16,9 @@ use ksni::menu::{MenuItem, StandardItem};
 use crate::app::{Shared, action};
 use crate::config;
 
+// PLATFORM-LIMIT(L08): stock GNOME has no tray; the icon is a StatusNotifierItem shown only while a
+// host such as the AppIndicator extension runs. See docs/platform-limits.md#l08
+
 /// What the tray shows; sent to ksni's thread.
 pub struct Tray {
     title: String,

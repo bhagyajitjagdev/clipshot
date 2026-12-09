@@ -77,6 +77,8 @@ pub fn saved(app: &adw::Application, path: &Path, also_copied: bool, thumb: Opti
         Some(&uri.to_variant()),
     );
     if let Some(t) = thumb {
+        // PLATFORM-LIMIT(L09): GNOME shows a notification image only as a 48 px icon. Use a large
+        // preview when caps.portals.notification >= 2. See docs/platform-limits.md#l09
         n.set_icon(&gio::BytesIcon::new(t));
     }
     send(app, &n);
