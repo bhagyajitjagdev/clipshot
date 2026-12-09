@@ -294,3 +294,79 @@ button.swatch-custom.checked {
   font-weight: bold;
   color: alpha(currentColor, 0.55);
 }
+
+/* History window (HI-02, HI-07, HI-10, mockup "History and first run"). */
+.history-sections {
+  padding: 6px 30px 24px;
+}
+
+.history-day {
+  margin-top: 14px;
+  margin-bottom: 10px;
+}
+
+.history-grid > flowboxchild {
+  padding: 0;
+  background: none;
+  border-radius: 14px;
+}
+
+.history-thumb {
+  border-radius: 12px;
+}
+
+.history-grid > flowboxchild:selected .history-thumb,
+.history-grid > flowboxchild:focus-visible .history-thumb {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
+}
+
+/* Copy and More appear on hover and on keyboard focus. */
+.history-actions {
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+
+.history-grid > flowboxchild:hover .history-actions,
+.history-grid > flowboxchild:focus-within .history-actions {
+  opacity: 1;
+}
+
+.history-check {
+  opacity: 0;
+  padding: 4px;
+  border-radius: 999px;
+  color: white;
+  background-color: rgb(0 0 0 / 50%);
+}
+
+.selection-mode .history-actions {
+  opacity: 0;
+}
+
+.selection-mode .history-check {
+  opacity: 0.8;
+}
+
+.selection-mode flowboxchild.chosen .history-check {
+  opacity: 1;
+  background-color: var(--accent-bg-color);
+}
+
+.selection-mode flowboxchild.chosen .history-thumb {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
+}
+
+.history-time {
+  font-size: 0.9em;
+}
+
+/* First-run page. */
+.setup-badge {
+  min-width: 84px;
+  min-height: 84px;
+  border-radius: 24px;
+  background-image: linear-gradient(#62a0ea, #1a5fb4);
+  color: white;
+}

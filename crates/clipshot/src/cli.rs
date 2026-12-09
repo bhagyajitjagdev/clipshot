@@ -44,6 +44,9 @@ pub enum SelfTest {
     Notify { kind: String },
     /// Imports an old config file into in-memory settings and prints them.
     Import { file: PathBuf },
+    /// Flips every Preferences row bound to a setting and checks the
+    /// setting followed (in-memory settings; needs a display).
+    Prefs,
 }
 
 /// Help text for the commands above, shown by `--help` next to the
@@ -124,6 +127,27 @@ pub fn run(command: Command) -> glib::ExitCode {
 
 fn self_test(test: SelfTest) -> glib::ExitCode {
     match test {
+        SelfTest::Prefs => {
+            if gtk::init().is_err() || adw::init().is_err() {
+                eprintln!("clipshot: cannot open a display");
+                return glib::ExitCode::FAILURE;
+            }
+            // In memory only: the real settings are never touched.
+            let Some(settings) = settings::Settings::in_memory() else {
+                eprintln!("clipshot: the settings schema is not installed");
+                return glib::ExitCode::FAILURE;
+            };
+            match crate::prefs::self_test(&settings) {
+                Ok(note) => {
+                    println!("{note}");
+                    glib::ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("clipshot: {e}");
+                    glib::ExitCode::FAILURE
+                }
+            }
+        }
         SelfTest::Import { file } => {
             // In memory only: the real settings are never touched.
             let Some(settings) = settings::Settings::in_memory() else {
@@ -321,11 +345,12 @@ pub fn parse(args: &[OsString]) -> Result<Option<Command>, String> {
                     .ok_or("the kind is not valid text")?
                     .to_owned(),
             }))),
+                        [test] if test == "prefs" => Ok(Some(Command::SelfTest(SelfTest::Prefs))),
             [test, file] if test == "import" => Ok(Some(Command::SelfTest(SelfTest::Import {
                 file: PathBuf::from(file),
             }))),
             _ => Err(
-                "usage: clipshot --self-test capture OUT.png | save DIR | notify KIND | import FILE"
+                "usage: clipshot --self-test capture OUT.png | save DIR | notify KIND | import FILE | prefs"
                     .to_owned(),
             ),
         },

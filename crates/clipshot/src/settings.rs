@@ -120,6 +120,17 @@ impl Settings {
         }
     }
 
+    /// Stores the save folder, under the home folder as `~/...`.
+    pub fn set_save_folder(&self, path: &Path) {
+        let home = glib::home_dir();
+        let text = match path.strip_prefix(&home) {
+            Ok(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+            Ok(rest) => format!("~/{}", rest.display()),
+            Err(_) => path.display().to_string(),
+        };
+        self.set_string("save-folder", &text);
+    }
+
     pub fn file_name_pattern(&self) -> String {
         let p = self.string("file-name-pattern");
         if p.trim().is_empty() {

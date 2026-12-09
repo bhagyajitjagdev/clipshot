@@ -7,6 +7,7 @@ pub mod actions;
 pub mod annotation;
 pub mod docking;
 pub mod editing;
+pub mod gallery;
 pub mod geometry;
 pub mod naming;
 pub mod pixels;

@@ -23,6 +23,9 @@ pub mod action {
     pub const CAPTURE_DELAY: &str = "capture-delay";
     pub const SHOW_HISTORY: &str = "show-history";
     pub const PREFERENCES: &str = "preferences";
+    pub const SHORTCUTS: &str = "shortcuts";
+    pub const ABOUT: &str = "about";
+    pub const OPEN_FOLDER: &str = "open-folder";
     pub const QUIT: &str = "quit";
     // Targets of notification buttons.
     pub const OPEN_FILE: &str = "open-file";
@@ -64,6 +67,12 @@ pub struct Shared {
     editors: RefCell<Vec<crate::editor::Editor>>,
     /// The tool styles of the last editor closed (E-07).
     editor_styles: RefCell<Option<clipshot_core::editing::ToolStyles>>,
+    /// Global shortcut keys as GNOME bound them: action, accelerator.
+    shortcut_keys: RefCell<Vec<(String, Option<String>)>>,
+    /// The history window, while open.
+    history: RefCell<Option<crate::history::History>>,
+    /// A window hidden for a capture, shown again when the capture ends.
+    reshow: RefCell<Option<glib::WeakRef<gtk::Window>>>,
 }
 
 impl Shared {
@@ -104,6 +113,57 @@ impl Shared {
             gone
         };
         // Dropped after the close handler has returned.
+        glib::idle_add_local_once(move || drop(gone));
+    }
+
+    pub fn set_shortcut_keys(&self, keys: Vec<(String, Option<String>)>) {
+        self.shortcut_keys.replace(keys);
+    }
+
+    /// The keys of a global shortcut, as an accelerator.
+    pub fn shortcut_accel(&self, action: &str) -> Option<String> {
+        self.shortcut_keys
+            .borrow()
+            .iter()
+            .find(|(id, _)| id == action)
+            .and_then(|(_, k)| k.clone())
+    }
+
+    /// The capturer, for the first-run page's test capture.
+    pub fn capturer(&self) -> Rc<dyn Capturer> {
+        Rc::clone(&self.capturer)
+    }
+
+    /// Hides `window` and starts a capture; the window comes back when the
+    /// capture ends, however it ends.
+    pub fn capture_hiding(&self, window: &gtk::Window, action: &'static str) {
+        window.set_visible(false);
+        self.reshow.replace(Some(window.downgrade()));
+        let app = self.app.clone();
+        // Give the compositor a moment to take the window off screen.
+        glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
+            if let Some(app) = app.upgrade() {
+                app.activate_action(action, None);
+            }
+        });
+    }
+
+    fn show_hidden_window(&self) {
+        if let Some(window) = self.reshow.take().and_then(|w| w.upgrade()) {
+            window.present();
+        }
+    }
+
+    pub fn history_window(&self) -> Option<crate::history::History> {
+        self.history.borrow().clone()
+    }
+
+    pub fn set_history_window(&self, history: Option<crate::history::History>) {
+        self.history.replace(history);
+    }
+
+    pub fn forget_history(&self) {
+        let gone = self.history.take();
         glib::idle_add_local_once(move || drop(gone));
     }
 
@@ -169,6 +229,9 @@ fn startup(app: &adw::Application) {
         last_scale: std::cell::Cell::new(1.0),
         editors: RefCell::new(Vec::new()),
         editor_styles: RefCell::new(None),
+        shortcut_keys: RefCell::new(Vec::new()),
+        history: RefCell::new(None),
+        reshow: RefCell::new(None),
     });
     shared.settings.import_old_config_once();
     platform::shortcuts::start(&shared);
@@ -188,11 +251,18 @@ fn install_actions(app: &adw::Application, shared: &Rc<Shared>) {
         entry(action::CAPTURE_DELAY, |shared| {
             start_delayed(shared, false, 3)
         }),
-        entry(action::SHOW_HISTORY, |_| {
-            not_built_yet(action::SHOW_HISTORY, "Phase 5")
+        entry(action::SHOW_HISTORY, crate::history::History::present),
+        entry(action::PREFERENCES, crate::prefs::present),
+        entry(action::SHORTCUTS, |shared| {
+            crate::prefs::show_all_shortcuts(shared)
         }),
-        entry(action::PREFERENCES, |_| {
-            not_built_yet(action::PREFERENCES, "Phase 5")
+        entry(action::ABOUT, crate::prefs::about),
+        entry(action::OPEN_FOLDER, |shared| {
+            let folder = shared.settings.save_folder();
+            if let Err(e) = std::fs::create_dir_all(&folder) {
+                log::warn!("cannot create {}: {e}", folder.display());
+            }
+            open_uri(gio::File::for_path(&folder).uri().to_string());
         }),
         entry(action::QUIT, quit),
         entry(action::ANNOTATE_LAST, annotate_last),
@@ -300,6 +370,7 @@ fn open_overlay(shared: &Rc<Shared>, frame: Rc<Frame>, full_screen: bool) {
         }
         Err(err) => {
             log::warn!("cannot open the overlay: {err}");
+            shared.show_hidden_window();
             notify::failed(
                 &app,
                 "Screenshot Failed",
@@ -310,10 +381,12 @@ fn open_overlay(shared: &Rc<Shared>, frame: Rc<Frame>, full_screen: bool) {
 }
 
 fn overlay_finished(shared: &Rc<Shared>, frame: Rc<Frame>, event: crate::overlay::Event) {
-    // Let go of the overlay once its handler has returned.
+    // Let go of the overlay once its handler has returned, and bring back
+    // a window hidden for the capture.
     let shared_later = Rc::clone(shared);
     glib::idle_add_local_once(move || {
         shared_later.overlay.take();
+        shared_later.show_hidden_window();
     });
     match event {
         crate::overlay::Event::Cancelled => log::info!("capture cancelled"),
@@ -405,6 +478,7 @@ fn cancel_delay(shared: &Rc<Shared>) {
         id.remove();
         log::info!("delayed capture cancelled");
     }
+    shared.show_hidden_window();
     if let Some(app) = shared.app() {
         app.withdraw_notification(notify::CAPTURE_ID);
     }
@@ -435,6 +509,7 @@ fn start_capture(shared: &Rc<Shared>, full_screen: bool) {
             }
             Err(err) => {
                 log::info!("{}", err.detail());
+                shared.show_hidden_window();
                 if let Some(app) = shared.app() {
                     notify::failed(&app, "Screenshot Failed", err.sentence());
                 }
@@ -515,10 +590,6 @@ fn quit(shared: &Rc<Shared>) {
     if let Some(app) = shared.app() {
         app.quit();
     }
-}
-
-fn not_built_yet(action: &str, when: &str) {
-    log::info!("{action} is not built yet ({when})");
 }
 
 fn toolkit_too_old() -> Option<String> {

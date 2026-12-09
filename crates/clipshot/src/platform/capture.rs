@@ -185,7 +185,7 @@ fn classify(err: ashpd::Error) -> CaptureError {
 
 /// Whether the permission store holds "yes" for this app's screenshots.
 /// `None` when the store cannot be read.
-async fn permission_granted() -> Option<bool> {
+pub async fn permission_granted() -> Option<bool> {
     let bus = gio::bus_get_future(gio::BusType::Session).await.ok()?;
     let reply = bus
         .call_future(

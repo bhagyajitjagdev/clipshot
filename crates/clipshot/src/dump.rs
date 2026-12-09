@@ -53,6 +53,12 @@ const SURFACES: &[&str] = &[
     "overlay-ghost",
     "overlay-contrast",
     "overlay-2x",
+    "history",
+    "first-run",
+    "prefs-general",
+    "prefs-capture",
+    "prefs-shortcuts",
+    "prefs-editor",
     "editor-select",
     "editor-rectangle",
     "editor-ellipse",
@@ -146,6 +152,18 @@ pub fn run(surface: &str, out: &Path) -> glib::ExitCode {
 }
 
 fn build(surface: &str) -> Option<Built> {
+    match surface {
+        "history" => return history_surface(true),
+        "first-run" => return history_surface(false),
+        _ => {}
+    }
+    if let Some(page) = surface.strip_prefix("prefs-") {
+        // The dialog fades in; render it after two frames fully shown.
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_enable_animations(false);
+        }
+        return prefs_surface(page);
+    }
     if let Some(name) = surface.strip_prefix("editor-") {
         // Rendered after two frames: no fades half way.
         if let Some(settings) = gtk::Settings::default() {
@@ -1138,5 +1156,139 @@ fn editor_text_scaling() -> Option<Built> {
         scale: 1.0,
         check: Some(check),
         _keep: Some(Box::new(editor)),
+    })
+}
+
+// ----- history, first run and preferences (Phase 5) -----
+
+/// The mockup's screenshots: time, and the crop of the fixture desktop.
+const SHOTS: [(u32, u32, u32, u32, u32, u32); 8] = [
+    (14, 2, 520, 120, 720, 420),
+    (13, 47, 560, 150, 640, 470),
+    (11, 20, 0, 0, 1280, 720),
+    (9, 5, 60, 72, 560, 392),
+    (18, 31, 96, 420, 440, 250),
+    (16, 12, 300, 60, 600, 340),
+    (10, 44, 240, 200, 800, 450),
+    (9, 58, 700, 300, 380, 300),
+];
+
+/// A folder of fixture screenshots, the first four today and the rest
+/// yesterday, as in the mockup; or an empty folder.
+fn fixture_folder(with_shots: bool) -> Option<PathBuf> {
+    let dir = std::env::temp_dir().join(format!(
+        "clipshot-dump-{}-{}",
+        if with_shots { "history" } else { "empty" },
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).ok()?;
+    if !with_shots {
+        return Some(dir);
+    }
+    let frame = crate::overlay::fixture::frame()?;
+    let pixels = crate::save::download(&frame).ok()?;
+    let now = glib::DateTime::now_local().ok()?;
+    for (i, (h, m, x, y, w, ht)) in SHOTS.iter().enumerate() {
+        let day = if i < 4 {
+            now.clone()
+        } else {
+            now.add_days(-1).ok()?
+        };
+        let at = glib::DateTime::from_local(
+            day.year(),
+            day.month(),
+            day.day_of_month(),
+            *h as i32,
+            *m as i32,
+            0.0,
+        )
+        .ok()?;
+        let name = format!(
+            "Screenshot from {} {:02}-{:02}-00.png",
+            at.format("%Y-%m-%d").ok()?,
+            h,
+            m
+        );
+        let part = pixels.crop(clipshot_core::geometry::PixelRect::new(*x, *y, *w, *ht))?;
+        let path = dir.join(name);
+        crate::editor::render::texture_from(part)
+            .save_to_png(&path)
+            .ok()?;
+        let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at.to_unix() as u64);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .ok()?
+            .set_modified(when)
+            .ok()?;
+        crate::history::thumbs::load_now(&path, at.to_unix());
+    }
+    Some(dir)
+}
+
+/// The history window over the fixture folder, or the first-run page.
+fn history_surface(with_shots: bool) -> Option<Built> {
+    let settings = crate::settings::Settings::in_memory()?;
+    let folder = fixture_folder(with_shots)?;
+    settings.set_save_folder(&folder);
+    let history = crate::history::History::build(None, None, settings);
+    if with_shots {
+        history.scan_now();
+    } else {
+        history.scan_now();
+        history.show_setup_for_dump();
+    }
+    let check = {
+        let history = history.clone();
+        Box::new(move |_: &gdk::Texture| {
+            let page = history.visible_page();
+            let cards = history.card_count();
+            match (with_shots, page.as_deref()) {
+                (true, Some("grid")) if cards == SHOTS.len() => {
+                    Ok(format!("{cards} cards in two day groups"))
+                }
+                (false, Some("setup")) => Ok("first-run page with the setup rows".to_owned()),
+                (_, page) => Err(format!("page {page:?} with {cards} cards")),
+            }
+        }) as Check
+    };
+    Some(Built {
+        window: history.window().clone().upcast(),
+        scale: 1.0,
+        check: Some(check),
+        _keep: Some(Box::new((history, folder))),
+    })
+}
+
+/// One page of Preferences, presented over a plain window.
+fn prefs_surface(page: &str) -> Option<Built> {
+    let settings = crate::settings::Settings::in_memory()?;
+    let dialog = crate::prefs::build(&settings, None);
+    dialog.set_visible_page_name(page);
+    let host = adw::ApplicationWindow::builder()
+        .default_width(700)
+        .default_height(760)
+        .build();
+    let window: gtk::Window = host.clone().upcast();
+    {
+        let dialog = dialog.clone();
+        host.connect_map(move |w| dialog.present(Some(w)));
+    }
+    let name = page.to_owned();
+    let check = {
+        let dialog = dialog.clone();
+        Box::new(
+            move |_: &gdk::Texture| match dialog.visible_page_name().map(|s| s.to_string()) {
+                Some(p) if p == name => Ok(format!("Preferences, {name} page")),
+                other => Err(format!("page {other:?}, expected {name}")),
+            },
+        ) as Check
+    };
+    Some(Built {
+        window,
+        scale: 1.0,
+        check: Some(check),
+        _keep: Some(Box::new((dialog, settings))),
     })
 }

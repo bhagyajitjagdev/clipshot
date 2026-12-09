@@ -61,6 +61,24 @@ fn specs() -> Vec<Spec> {
 // PLATFORM-LIMIT(L07): global shortcuts need the GlobalShortcuts portal; GNOME custom keybindings are
 // the fallback where it is missing. Use ConfigureShortcuts for the Change button when
 // caps.portals.global_shortcuts >= 2. See docs/platform-limits.md#l07
+/// Each shortcut's keys as an accelerator (`<Super>u`), from GNOME's
+/// description ("Press <Super>u"); `None` when it has no keys.
+fn keys(shortcuts: &[ashpd::desktop::global_shortcuts::Shortcut]) -> Vec<(String, Option<String>)> {
+    shortcuts
+        .iter()
+        .map(|s| (s.id().to_owned(), accelerator(s.trigger_description())))
+        .collect()
+}
+
+fn accelerator(description: &str) -> Option<String> {
+    let text = description
+        .strip_prefix("Press ")
+        .unwrap_or(description)
+        .trim();
+    let accel = text.split_whitespace().next()?;
+    gtk::accelerator_parse(accel).map(|_| accel.to_owned())
+}
+
 /// Binds the shortcuts and runs their actions for the life of the process.
 pub fn start(shared: &Rc<Shared>) {
     let shared = Rc::clone(shared);
@@ -88,6 +106,20 @@ async fn listen(shared: &Rc<Shared>) -> Result<(), ashpd::Error> {
     for s in bound.shortcuts() {
         log::info!("shortcut {} = {}", s.id(), s.trigger_description());
     }
+    shared.set_shortcut_keys(keys(bound.shortcuts()));
+    // Keys changed in Settings › Apps arrive here.
+    let changes = Rc::clone(shared);
+    glib::spawn_future_local(async move {
+        let Ok(portal) = GlobalShortcuts::new().await else {
+            return;
+        };
+        let Ok(mut stream) = portal.receive_shortcuts_changed().await else {
+            return;
+        };
+        while let Some(changed) = stream.next().await {
+            changes.set_shortcut_keys(keys(changed.shortcuts()));
+        }
+    });
     let mut presses = portal.receive_activated().await?;
     while let Some(press) = presses.next().await {
         let Some(spec) = specs.iter().find(|s| s.action == press.shortcut_id()) else {

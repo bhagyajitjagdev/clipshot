@@ -250,6 +250,7 @@ fn build(
         first.append(Some("Delete All Annotations"), Some("editor.delete-all"));
         main_menu.append_section(None, &first);
         let second = gio::Menu::new();
+        second.append(Some("Preferences"), Some("app.preferences"));
         second.append(Some("Keyboard Shortcuts"), Some("editor.shortcuts"));
         second.append(Some("Close"), Some("editor.close"));
         main_menu.append_section(None, &second);

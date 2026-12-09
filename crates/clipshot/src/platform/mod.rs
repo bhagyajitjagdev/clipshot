@@ -2,6 +2,7 @@
 //! behind small interfaces here and carry `PLATFORM-LIMIT(Lxx)` comments
 //! (see docs/platform-limits.md).
 
+pub mod autostart;
 pub mod caps;
 pub mod capture;
 pub mod clipboard;
