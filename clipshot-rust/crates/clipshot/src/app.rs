@@ -51,6 +51,8 @@ pub struct Shared {
     last_frame: RefCell<Option<Rc<Frame>>>,
     /// A capture is in progress; further requests are ignored until it ends.
     capturing: std::cell::Cell<bool>,
+    /// The open overlay, kept alive until it reports back.
+    overlay: RefCell<Option<crate::overlay::Overlay>>,
     /// Activation token from the last shortcut press; the window opened in
     /// response presents with it to get focus (taken by the overlay).
     activation_token: RefCell<Option<String>>,
@@ -70,7 +72,6 @@ impl Shared {
     }
 
     /// The token for the window about to open, used once.
-    #[allow(dead_code, reason = "the overlay presents with it from task 3.1")]
     pub fn take_activation_token(&self) -> Option<String> {
         self.activation_token.take()
     }
@@ -116,6 +117,7 @@ fn startup(app: &adw::Application) {
         last_frame: RefCell::new(None),
         activation_token: RefCell::new(None),
         capturing: std::cell::Cell::new(false),
+        overlay: RefCell::new(None),
     });
     shared.settings.import_old_config_once();
     platform::shortcuts::start(&shared);
@@ -130,9 +132,7 @@ fn install_actions(app: &adw::Application, shared: &Rc<Shared>) {
             .build()
     };
     app.add_action_entries([
-        entry(action::CAPTURE_REGION, |_| {
-            not_built_yet(action::CAPTURE_REGION, "Phase 3")
-        }),
+        entry(action::CAPTURE_REGION, capture_region),
         entry(action::CAPTURE_SCREEN, capture_screen),
         entry(action::CAPTURE_DELAY, |_| {
             not_built_yet(action::CAPTURE_DELAY, "task 3.9")
@@ -219,6 +219,82 @@ fn show_in_files(uri: String) {
     });
 }
 
+/// Captures the screen and opens the overlay to select a region.
+fn capture_region(shared: &Rc<Shared>) {
+    if shared.overlay.borrow().is_some() {
+        log::info!("the overlay is already open; ignoring the request");
+        return;
+    }
+    if shared.capturing.replace(true) {
+        log::info!("a capture is already running; ignoring the request");
+        return;
+    }
+    let shared = Rc::clone(shared);
+    glib::spawn_future_local(async move {
+        let result = shared.capturer.capture().await;
+        shared.capturing.set(false);
+        match result {
+            Ok(frame) => open_overlay(&shared, Rc::new(frame), false),
+            Err(err) => {
+                log::warn!("{}", err.detail());
+                if let Some(app) = shared.app() {
+                    notify::failed(&app, "Screenshot Failed", err.sentence());
+                }
+            }
+        }
+    });
+}
+
+fn open_overlay(shared: &Rc<Shared>, frame: Rc<Frame>, full_screen: bool) {
+    let Some(app) = shared.app() else {
+        return;
+    };
+    let monitors = platform::monitors::current_with_gdk();
+    let options = crate::overlay::Options {
+        activation_token: shared.take_activation_token(),
+        full_screen,
+        app: Some(app.clone().upcast()),
+    };
+    let on_event = {
+        let shared = Rc::downgrade(shared);
+        let frame = Rc::clone(&frame);
+        move |event| {
+            if let Some(shared) = shared.upgrade() {
+                overlay_finished(&shared, Rc::clone(&frame), event);
+            }
+        }
+    };
+    match crate::overlay::Overlay::new(frame.texture.clone(), monitors, options, on_event) {
+        Ok(overlay) => {
+            overlay.present();
+            shared.overlay.replace(Some(overlay));
+        }
+        Err(err) => {
+            log::warn!("cannot open the overlay: {err}");
+            notify::failed(
+                &app,
+                "Screenshot Failed",
+                "The screen layout could not be read.",
+            );
+        }
+    }
+}
+
+fn overlay_finished(shared: &Rc<Shared>, frame: Rc<Frame>, event: crate::overlay::Event) {
+    // Let go of the overlay once its handler has returned.
+    let shared_later = Rc::clone(shared);
+    glib::idle_add_local_once(move || {
+        shared_later.overlay.take();
+    });
+    match event {
+        crate::overlay::Event::Cancelled => log::info!("capture cancelled"),
+        crate::overlay::Event::Run { action, crop, .. } => {
+            shared.last_frame.replace(Some(Rc::clone(&frame)));
+            log::info!("overlay action {action:?} on {crop:?}: actions arrive in task 3.6");
+        }
+    }
+}
+
 /// Captures the whole desktop. Until the overlay exists (Phase 3) the frame
 /// goes straight to the default action.
 fn capture_screen(shared: &Rc<Shared>) {
@@ -271,6 +347,9 @@ fn save_last(shared: &Rc<Shared>) {
 }
 
 fn quit(shared: &Rc<Shared>) {
+    if let Some(overlay) = shared.overlay.take() {
+        overlay.close();
+    }
     shared.hold.borrow_mut().take();
     if let Some(app) = shared.app() {
         app.quit();

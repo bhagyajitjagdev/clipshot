@@ -7,6 +7,11 @@ use serde::Serialize;
 
 /// Every monitor of the default display, in global logical coordinates.
 pub fn current() -> Vec<Monitor> {
+    current_with_gdk().into_iter().map(|(_, m)| m).collect()
+}
+
+/// Each GDK monitor with its geometry, for opening one window per monitor.
+pub fn current_with_gdk() -> Vec<(gdk::Monitor, Monitor)> {
     let Some(display) = gdk::Display::default() else {
         return Vec::new();
     };
@@ -15,7 +20,7 @@ pub fn current() -> Vec<Monitor> {
         .filter_map(|i| list.item(i).and_downcast::<gdk::Monitor>())
         .map(|m| {
             let g = m.geometry();
-            Monitor {
+            let geometry = Monitor {
                 connector: m.connector().map(|c| c.to_string()).unwrap_or_default(),
                 logical: Rect::new(
                     f64::from(g.x()),
@@ -24,7 +29,8 @@ pub fn current() -> Vec<Monitor> {
                     f64::from(g.height()),
                 ),
                 scale: m.scale(),
-            }
+            };
+            (m, geometry)
         })
         .collect()
 }

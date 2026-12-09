@@ -4,6 +4,7 @@ mod config;
 mod dump;
 mod flow;
 mod logging;
+mod overlay;
 mod platform;
 mod save;
 mod settings;

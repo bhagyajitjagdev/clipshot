@@ -9,12 +9,33 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{glib, graphene};
+use gtk::{gdk, glib, graphene};
 
 type DumpResult = Result<(i32, i32), String>;
+/// Checks a rendered surface; returns a note on success.
+type CheckFn = fn(&gdk::Texture) -> Result<String, String>;
+type Check = Box<dyn Fn(&gdk::Texture) -> Result<String, String>>;
+
+/// A surface to render, an optional check of the rendered pixels, and
+/// anything that must stay alive while it renders.
+struct Built {
+    window: gtk::Window,
+    check: Option<Check>,
+    _keep: Option<Box<dyn std::any::Any>>,
+}
+
+impl From<gtk::Window> for Built {
+    fn from(window: gtk::Window) -> Self {
+        Self {
+            window,
+            check: None,
+            _keep: None,
+        }
+    }
+}
 
 /// Every surface that can be dumped, in the order `all` writes them.
-const SURFACES: &[&str] = &["test", "icons", "osd"];
+const SURFACES: &[&str] = &["test", "icons", "osd", "overlay-ready"];
 
 pub fn run(surface: &str, out: &Path) -> glib::ExitCode {
     if let Err(err) = gtk::init() {
@@ -70,11 +91,12 @@ pub fn run(surface: &str, out: &Path) -> glib::ExitCode {
     }
 }
 
-fn build(surface: &str) -> Option<gtk::Window> {
+fn build(surface: &str) -> Option<Built> {
     match surface {
-        "test" => Some(test_window()),
-        "icons" => Some(icons_window()),
-        "osd" => Some(osd_window()),
+        "test" => Some(test_window().into()),
+        "icons" => Some(icons_window().into()),
+        "osd" => Some(osd_window().into()),
+        "overlay-ready" => overlay_surface(|_| {}, Some(check_ready)),
         _ => None,
     }
 }
@@ -96,6 +118,74 @@ fn test_window() -> gtk::Window {
         .content(&view)
         .build()
         .upcast()
+}
+
+/// The capture overlay on the headless monitor, with the fixture desktop as
+/// the frozen frame and `setup` applied to its state.
+fn overlay_surface(
+    setup: impl FnOnce(&mut crate::overlay::ViewState),
+    check: Option<CheckFn>,
+) -> Option<Built> {
+    let frame = crate::overlay::fixture::frame()?;
+    let monitors = crate::platform::monitors::current_with_gdk();
+    let overlay =
+        crate::overlay::Overlay::new(frame, monitors, crate::overlay::Options::default(), |_| {})
+            .ok()?;
+    overlay.with_first_state(setup);
+    let window = overlay.first_window()?;
+    Some(Built {
+        window,
+        check: check.map(|c| Box::new(c) as Check),
+        _keep: Some(Box::new(overlay)),
+    })
+}
+
+/// RGBA bytes of a texture.
+fn pixels(texture: &gdk::Texture) -> (Vec<u8>, usize) {
+    let mut d = gdk::TextureDownloader::new(texture);
+    d.set_format(gdk::MemoryFormat::R8g8b8a8);
+    let (bytes, stride) = d.download_bytes();
+    (bytes.to_vec(), stride)
+}
+
+/// 3.1: outside the chrome, every pixel is the fixture under a 20% shade.
+fn check_ready(rendered: &gdk::Texture) -> Result<String, String> {
+    let fixture = crate::overlay::fixture::frame().ok_or("no fixture")?;
+    let (got, gs) = pixels(rendered);
+    let (want, ws) = pixels(&fixture);
+    let (w, h) = (fixture.width() as usize, fixture.height() as usize);
+    if (rendered.width() as usize, rendered.height() as usize) != (w, h) {
+        return Err(format!(
+            "rendered {}x{}, expected {w}x{h}",
+            rendered.width(),
+            rendered.height()
+        ));
+    }
+    let mut wrong = 0usize;
+    let mut worst = 0u8;
+    for y in 0..h {
+        for x in 0..w {
+            for c in 0..3 {
+                let src = want[y * ws + x * 4 + c];
+                let expected = (f32::from(src) * 0.8).round() as u8;
+                let diff = got[y * gs + x * 4 + c].abs_diff(expected);
+                worst = worst.max(diff);
+                if diff > 1 {
+                    wrong += 1;
+                }
+            }
+        }
+    }
+    if wrong == 0 {
+        Ok(format!(
+            "all {} pixels are the fixture under a 20% shade (largest difference {worst})",
+            w * h
+        ))
+    } else {
+        Err(format!(
+            "{wrong} channel values differ by more than 1 (largest {worst})"
+        ))
+    }
 }
 
 /// Every bundled icon at 16 and 32 px, to check they load and recolour.
@@ -231,9 +321,12 @@ fn osd_window() -> gtk::Window {
         .build()
 }
 
-/// Shows the window, waits for its first frame, renders it and saves a PNG.
+/// Shows the window, waits for its first frame, renders it, saves a PNG and
+/// runs the surface's check.
 fn dump_one(surface: &str, path: &Path) -> DumpResult {
-    let window = build(surface).ok_or("no builder for this surface")?;
+    let built = build(surface).ok_or("no builder for this surface")?;
+    let window = built.window.clone();
+    let check = Rc::new(built.check);
     let main_loop = glib::MainLoop::new(None, false);
     let result: Rc<RefCell<Option<DumpResult>>> = Rc::default();
 
@@ -255,6 +348,7 @@ fn dump_one(surface: &str, path: &Path) -> DumpResult {
                 let result = result.clone();
                 let path = path.clone();
                 let handler = handler.clone();
+                let check = check.clone();
                 move |clock| {
                     if let Some(id) = handler.take() {
                         clock.disconnect(id);
@@ -263,8 +357,19 @@ fn dump_one(surface: &str, path: &Path) -> DumpResult {
                     let main_loop = main_loop.clone();
                     let result = result.clone();
                     let path = path.clone();
+                    let check = check.clone();
                     glib::idle_add_local_once(move || {
-                        result.replace(Some(render(&window, &path)));
+                        let outcome =
+                            render(&window, &path).and_then(|(w, h, texture)| {
+                                match check.as_ref() {
+                                    Some(check) => check(&texture).map(|note| {
+                                        println!("  check passed: {note}");
+                                        (w, h)
+                                    }),
+                                    None => Ok((w, h)),
+                                }
+                            });
+                        result.replace(Some(outcome));
                         main_loop.quit();
                     });
                 }
@@ -295,7 +400,7 @@ fn dump_one(surface: &str, path: &Path) -> DumpResult {
     result.take().unwrap_or_else(|| Err("no result".into()))
 }
 
-fn render(window: &gtk::Window, path: &Path) -> DumpResult {
+fn render(window: &gtk::Window, path: &Path) -> Result<(i32, i32, gdk::Texture), String> {
     let (w, h) = (window.width(), window.height());
     if w <= 0 || h <= 0 {
         return Err(format!("window has no size ({w}x{h})"));
@@ -314,5 +419,5 @@ fn render(window: &gtk::Window, path: &Path) -> DumpResult {
     texture
         .save_to_png(path)
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    Ok((w, h))
+    Ok((w, h, texture))
 }
