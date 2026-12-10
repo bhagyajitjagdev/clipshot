@@ -130,7 +130,7 @@ impl History {
         self.0.granted.set(Some(true));
         self.0.setup.set_capture(Some(true));
         self.0.setup.set_clipboard(true);
-        self.0.setup.set_shortcut(Some("<Super>u"));
+        self.0.setup.set_shortcut(Some("<Shift><Super>u"));
         self.0
             .setup
             .set_desktop(&caps::ExtensionState::Inactive, false);
@@ -309,6 +309,14 @@ fn build(
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&view));
         window.set_content(Some(&toasts));
+        if let Ok(condition) = adw::BreakpointCondition::parse("max-width: 560sp") {
+            let breakpoint = adw::Breakpoint::new(condition);
+            let narrow = Rc::clone(&setup);
+            breakpoint.connect_apply(move |_| narrow.set_narrow(true));
+            let wide = Rc::clone(&setup);
+            breakpoint.connect_unapply(move |_| wide.set_narrow(false));
+            window.add_breakpoint(breakpoint);
+        }
 
         let actions = gio::SimpleActionGroup::new();
         window.insert_action_group("history", Some(&actions));

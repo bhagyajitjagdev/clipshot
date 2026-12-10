@@ -57,6 +57,7 @@ const SURFACES: &[&str] = &[
     "overlay-colour",
     "history",
     "first-run",
+    "first-run-narrow",
     "prefs-general",
     "prefs-capture",
     "prefs-shortcuts",
@@ -163,8 +164,10 @@ pub fn run(surface: &str, out: &Path) -> glib::ExitCode {
 
 fn build(surface: &str) -> Option<Built> {
     match surface {
-        "history" => return history_surface(true),
-        "first-run" => return history_surface(false),
+        "history" => return history_surface(true, None),
+        "first-run" => return history_surface(false, None),
+        // A narrow window: the shortcut row's keys move under its title.
+        "first-run-narrow" => return history_surface(false, Some(500)),
         _ => {}
     }
     if let Some(page) = surface.strip_prefix("prefs-") {
@@ -1318,11 +1321,14 @@ fn fixture_folder(with_shots: bool) -> Option<PathBuf> {
 }
 
 /// The history window over the fixture folder, or the first-run page.
-fn history_surface(with_shots: bool) -> Option<Built> {
+fn history_surface(with_shots: bool, width: Option<i32>) -> Option<Built> {
     let settings = crate::settings::Settings::in_memory()?;
     let folder = fixture_folder(with_shots)?;
     settings.set_save_folder(&folder);
     let history = crate::history::History::build(None, None, settings);
+    if let Some(w) = width {
+        history.window().set_default_size(w, 640);
+    }
     if with_shots {
         history.scan_now();
     } else {

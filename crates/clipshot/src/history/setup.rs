@@ -75,6 +75,10 @@ pub struct Setup {
     tray_details: gtk::Button,
     login: adw::SwitchRow,
     quiet: std::cell::Cell<bool>,
+    /// The shortcut's keys, and whether the window is narrow: then the row
+    /// shows them as text under its title, so the title never wraps.
+    accel: std::cell::RefCell<Option<String>>,
+    narrow: std::cell::Cell<bool>,
 }
 
 impl Setup {
@@ -194,6 +198,8 @@ impl Setup {
             tray_details: tray_details.clone(),
             login: login.clone(),
             quiet: std::cell::Cell::new(false),
+            accel: std::cell::RefCell::new(None),
+            narrow: std::cell::Cell::new(false),
         });
         let send = |cmd: Cmd| {
             let on = Rc::clone(&on);
@@ -235,14 +241,23 @@ impl Setup {
     }
 
     pub fn set_shortcut(&self, accel: Option<&str>) {
+        self.accel.replace(accel.map(str::to_owned));
         match accel {
             Some(a) => {
                 self.keys.set_accelerator(a);
                 self.shortcut_keys.set_accelerator(a);
-                self.shortcut_keys.set_visible(true);
                 self.press.set_visible(true);
                 self.no_keys.set_visible(false);
-                self.shortcut.set(true, "", "");
+                // Narrow: the keys as text under the title (owner,
+                // 2026-12-10: the title wrapped onto three lines).
+                let narrow = self.narrow.get();
+                self.shortcut_keys.set_visible(!narrow);
+                let text = if narrow {
+                    clipshot_core::actions::key_label(a).unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                self.shortcut.set(true, "", &text);
             }
             None => {
                 self.shortcut_keys.set_visible(false);
@@ -287,6 +302,14 @@ impl Setup {
                 .set(false, "", "Extension not found. Clipshot works without it");
         }
         self.tray_details.set_visible(!tray_host);
+    }
+
+    /// The window became narrow or wide again.
+    pub fn set_narrow(&self, narrow: bool) {
+        if self.narrow.replace(narrow) != narrow {
+            let accel = self.accel.borrow().clone();
+            self.set_shortcut(accel.as_deref());
+        }
     }
 
     pub fn set_login(&self, on: bool) {
