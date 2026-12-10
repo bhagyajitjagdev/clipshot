@@ -68,17 +68,12 @@ pub struct Setup {
     clipboard: Status,
     clipboard_details: gtk::Button,
     shortcut: Status,
-    shortcut_keys: adw::ShortcutLabel,
     outlines: Status,
     outlines_details: gtk::Button,
     tray: Status,
     tray_details: gtk::Button,
     login: adw::SwitchRow,
     quiet: std::cell::Cell<bool>,
-    /// The shortcut's keys, and whether the window is narrow: then the row
-    /// shows them as text under its title, so the title never wraps.
-    accel: std::cell::RefCell<Option<String>>,
-    narrow: std::cell::Cell<bool>,
 }
 
 impl Setup {
@@ -137,10 +132,10 @@ impl Setup {
         clipboard.row.add_suffix(&clipboard_details);
         list.append(&clipboard.row);
 
+        // The keys show as text under the title: key caps beside it made
+        // the title wrap on narrow windows and at small text scaling
+        // (owner, 2026-12-10); the line above shows them as key caps.
         let shortcut = Status::new("Capture Region Shortcut");
-        let shortcut_keys = adw::ShortcutLabel::new("");
-        shortcut_keys.set_valign(gtk::Align::Center);
-        shortcut.row.add_suffix(&shortcut_keys);
         let change = gtk::Button::builder()
             .label("Change…")
             .valign(gtk::Align::Center)
@@ -191,15 +186,12 @@ impl Setup {
             clipboard,
             clipboard_details: clipboard_details.clone(),
             shortcut,
-            shortcut_keys,
             outlines,
             outlines_details: outlines_details.clone(),
             tray,
             tray_details: tray_details.clone(),
             login: login.clone(),
             quiet: std::cell::Cell::new(false),
-            accel: std::cell::RefCell::new(None),
-            narrow: std::cell::Cell::new(false),
         });
         let send = |cmd: Cmd| {
             let on = Rc::clone(&on);
@@ -241,26 +233,15 @@ impl Setup {
     }
 
     pub fn set_shortcut(&self, accel: Option<&str>) {
-        self.accel.replace(accel.map(str::to_owned));
         match accel {
             Some(a) => {
                 self.keys.set_accelerator(a);
-                self.shortcut_keys.set_accelerator(a);
                 self.press.set_visible(true);
                 self.no_keys.set_visible(false);
-                // Narrow: the keys as text under the title (owner,
-                // 2026-12-10: the title wrapped onto three lines).
-                let narrow = self.narrow.get();
-                self.shortcut_keys.set_visible(!narrow);
-                let text = if narrow {
-                    clipshot_core::actions::key_label(a).unwrap_or_default()
-                } else {
-                    String::new()
-                };
+                let text = clipshot_core::actions::key_label(a).unwrap_or_default();
                 self.shortcut.set(true, "", &text);
             }
             None => {
-                self.shortcut_keys.set_visible(false);
                 self.press.set_visible(false);
                 self.no_keys.set_visible(true);
                 self.shortcut.set(false, "Not Set", "");
@@ -302,14 +283,6 @@ impl Setup {
                 .set(false, "", "Extension not found. Clipshot works without it");
         }
         self.tray_details.set_visible(!tray_host);
-    }
-
-    /// The window became narrow or wide again.
-    pub fn set_narrow(&self, narrow: bool) {
-        if self.narrow.replace(narrow) != narrow {
-            let accel = self.accel.borrow().clone();
-            self.set_shortcut(accel.as_deref());
-        }
     }
 
     pub fn set_login(&self, on: bool) {
