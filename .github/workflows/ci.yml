@@ -7,9 +7,10 @@ on:
     tags: ['v*']
   pull_request:
 
-# A newer push to the same branch or pull request cancels the older run.
+# One run per branch: a newer push cancels the older run, and a branch's
+# push run and its pull request run count as the same branch.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
