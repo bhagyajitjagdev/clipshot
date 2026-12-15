@@ -39,9 +39,12 @@ pub struct PortalVersions {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ExtensionState {
-    /// The Shell does not know the extension.
+    /// The Shell does not know the extension, and its files are nowhere.
     NotInstalled,
-    /// Installed but not running (disabled, or waiting for a log out).
+    /// Its files are installed, but the Shell has not loaded them: GNOME
+    /// reads extensions at login, so this needs a log out and in.
+    NeedsLogin,
+    /// Loaded by the Shell but turned off; turning it on works at once.
     Inactive,
     Active,
     OutOfDate,
@@ -297,7 +300,13 @@ async fn extension(bus: &gio::DBusConnection) -> Extension {
     let info = reply.and_then(|r| r.try_child_value(0));
     let state = match info {
         None => ExtensionState::Unknown,
-        Some(dict) if dict.n_children() == 0 => ExtensionState::NotInstalled,
+        Some(dict) if dict.n_children() == 0 => {
+            if extension_files_installed() {
+                ExtensionState::NeedsLogin
+            } else {
+                ExtensionState::NotInstalled
+            }
+        }
         Some(dict) => {
             let dict = glib::VariantDict::new(Some(&dict));
             match dict.lookup::<f64>("state").ok().flatten().map(|s| s as i64) {
@@ -310,6 +319,20 @@ async fn extension(bus: &gio::DBusConnection) -> Extension {
         }
     };
     Extension { state, on_bus }
+}
+
+/// Whether the extension's files are in a folder the Shell reads at login:
+/// the user's own, or a system one such as the package's
+/// `/usr/share/gnome-shell/extensions`.
+fn extension_files_installed() -> bool {
+    std::iter::once(glib::user_data_dir())
+        .chain(glib::system_data_dirs())
+        .any(|dir| {
+            dir.join("gnome-shell/extensions")
+                .join(EXTENSION_UUID)
+                .join("metadata.json")
+                .is_file()
+        })
 }
 
 /// Enables the Clipshot Shell extension, as `gnome-extensions enable`

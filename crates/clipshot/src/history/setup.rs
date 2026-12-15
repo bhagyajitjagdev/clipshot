@@ -14,6 +14,8 @@ pub enum Cmd {
     /// Runs a test capture, so GNOME can ask for the permission.
     AllowCapture,
     ChangeShortcut,
+    /// Turns on the installed but disabled Shell extension.
+    TurnOnOutlines,
     Details(Topic),
     StartAtLogin(bool),
     TakeScreenshot,
@@ -71,6 +73,7 @@ pub struct Setup {
     shortcut: Status,
     outlines: Status,
     outlines_details: gtk::Button,
+    outlines_on: gtk::Button,
     tray: Status,
     tray_details: gtk::Button,
     ocr: Status,
@@ -147,6 +150,13 @@ impl Setup {
         let outlines = Status::new("Window Outlines");
         let outlines_details = details_button();
         outlines.row.add_suffix(&outlines_details);
+        let outlines_on = gtk::Button::builder()
+            .label("Turn On")
+            .valign(gtk::Align::Center)
+            .visible(false)
+            .build();
+        outlines_on.add_css_class("suggested-action");
+        outlines.row.add_suffix(&outlines_on);
         list.append(&outlines.row);
 
         let tray = Status::new("Tray Icon");
@@ -195,6 +205,7 @@ impl Setup {
             shortcut,
             outlines,
             outlines_details: outlines_details.clone(),
+            outlines_on: outlines_on.clone(),
             tray,
             tray_details: tray_details.clone(),
             ocr,
@@ -210,6 +221,7 @@ impl Setup {
         change.connect_clicked(send(Cmd::ChangeShortcut));
         clipboard_details.connect_clicked(send(Cmd::Details(Topic::Clipboard)));
         outlines_details.connect_clicked(send(Cmd::Details(Topic::Outlines)));
+        outlines_on.connect_clicked(send(Cmd::TurnOnOutlines));
         tray_details.connect_clicked(send(Cmd::Details(Topic::Tray)));
         ocr_details.connect_clicked(send(Cmd::Details(Topic::TextRecognition)));
         take.connect_clicked(send(Cmd::TakeScreenshot));
@@ -278,14 +290,17 @@ impl Setup {
     pub fn set_desktop(&self, extension: &ExtensionState, tray_host: bool) {
         let (ok, subtitle) = match extension {
             ExtensionState::Active => (true, ""),
-            ExtensionState::Inactive => (false, "Log out and back in to finish turning this on"),
+            ExtensionState::Inactive => (false, "The Clipshot Shell extension is turned off"),
+            ExtensionState::NeedsLogin => (false, "Log out and back in to finish installing it"),
             ExtensionState::OutOfDate => (false, "The Clipshot Shell extension needs an update"),
             ExtensionState::Error => (false, "The Clipshot Shell extension failed to start"),
             _ => (false, "Extension not installed. Clipshot works without it"),
         };
+        let off = *extension == ExtensionState::Inactive;
         self.outlines
             .set(ok, if ok { "Ready" } else { "" }, subtitle);
-        self.outlines_details.set_visible(!ok);
+        self.outlines_details.set_visible(!ok && !off);
+        self.outlines_on.set_visible(off);
         if tray_host {
             self.tray.set(true, "Ready", "");
         } else {

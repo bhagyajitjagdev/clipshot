@@ -29,7 +29,14 @@ Clipshot is made for **GNOME 49 or newer on Wayland**, the target of the native 
 
 ### Fedora (Copr)
 
-Packages for Fedora 43 and newer are coming to Copr; the commands will be here once the project is up.
+For Fedora 43 and newer:
+
+```sh
+sudo dnf copr enable bhagyajitjagdev/clipshot
+sudo dnf install clipshot
+```
+
+This also installs the window-outline extension. Updates then arrive with the rest of your system, and Clipshot shows up in GNOME Software. Open **Clipshot** from the app grid: its setup page asks for screen capture permission and your keyboard shortcuts. For window outlines, log out and back in once, then click **Turn On** next to Window Outlines.
 
 ### From source
 
@@ -58,7 +65,8 @@ Optional programs: `wl-clipboard` (copying from a notification when no Clipshot 
 ### Uninstall
 
 ```sh
-make uninstall PREFIX=$HOME/.local   # removes every installed file and the autostart entry
+sudo dnf remove clipshot gnome-shell-extension-clipshot   # Copr package
+make uninstall PREFIX=$HOME/.local                        # from source: every installed file and the autostart entry
 make ext-uninstall
 ```
 

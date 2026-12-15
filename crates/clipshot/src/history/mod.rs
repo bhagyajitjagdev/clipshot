@@ -1083,6 +1083,22 @@ impl Inner {
         match cmd {
             setup::Cmd::AllowCapture => self.test_capture(),
             setup::Cmd::ChangeShortcut => change_shortcuts(),
+            setup::Cmd::TurnOnOutlines => {
+                if let Some(gs) = self.settings.gio() {
+                    let _ = gs.set_boolean("outline-windows", true);
+                }
+                let weak = Rc::downgrade(self);
+                glib::spawn_future_local(async move {
+                    let ok = caps::enable_extension().await;
+                    log::info!("turning on the Clipshot Shell extension: {ok}");
+                    if let Some(inner) = weak.upgrade() {
+                        if !ok {
+                            inner.toast("The Clipshot Shell extension could not be turned on");
+                        }
+                        inner.refresh_setup();
+                    }
+                });
+            }
             setup::Cmd::Details(topic) => {
                 let (title, body) = setup::details(topic);
                 let dialog = adw::AlertDialog::new(Some(title), Some(body));

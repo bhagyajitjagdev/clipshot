@@ -9,7 +9,7 @@
 
 Name:           clipshot
 Version:        1.0.0
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Capture and annotate screenshots on GNOME
 
 # Clipshot is MIT; the rest are the Rust crates compiled into it.
@@ -102,6 +102,10 @@ cargo test --offline --locked --workspace
 %{_datadir}/gnome-shell/extensions/%{ext_uuid}/
 
 %changelog
+* Tue Dec 15 2026 Bhagyajit Jagdev - 1.0.0-2
+- Setup page: offer to turn on a disabled window-outline extension, and say
+  when a newly installed one needs a log out.
+
 * Tue Dec 15 2026 Bhagyajit Jagdev - 1.0.0-1
 - Version 1.0: region, window and full-screen capture; annotation editor;
   Screenshots window; presets; JPEG and WebP; text recognition; tray icon.
