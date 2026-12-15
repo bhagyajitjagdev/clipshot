@@ -62,6 +62,19 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.0.0" date="2026-12-15">
+      <description>
+        <p>The first release of the new Clipshot, rewritten in Rust with GTK 4 and libadwaita.</p>
+        <ul>
+          <li>Region, window and full-screen capture on a frozen screen, with a magnifier, guides and a size label</li>
+          <li>An annotation editor with shapes, arrows, text, numbered steps, a highlighter, redaction and crop</li>
+          <li>A Screenshots window to browse, copy, annotate and drag out earlier captures</li>
+          <li>Presets, file name patterns, and PNG, JPEG or WebP</li>
+          <li>Copy text from a screenshot with Tesseract, and copy a colour from the magnifier</li>
+          <li>An optional tray icon and a setup page that says what works on your desktop</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.9.0" date="2026-12-15">
       <description>
         <p>The rewrite in Rust with GTK 4 and libadwaita, before version 1.0.</p>

@@ -4,7 +4,7 @@
 
 pkgbase=clipshot
 pkgname=(clipshot gnome-shell-extension-clipshot)
-pkgver=0.9.0
+pkgver=1.0.0
 pkgrel=1
 pkgdesc="Capture and annotate screenshots on GNOME"
 arch=('x86_64' 'aarch64')

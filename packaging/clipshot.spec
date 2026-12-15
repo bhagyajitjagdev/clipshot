@@ -8,7 +8,7 @@
 %global debug_package %{nil}
 
 Name:           clipshot
-Version:        0.9.0
+Version:        1.0.0
 Release:        1%{?dist}
 Summary:        Capture and annotate screenshots on GNOME
 
@@ -102,5 +102,9 @@ cargo test --offline --locked --workspace
 %{_datadir}/gnome-shell/extensions/%{ext_uuid}/
 
 %changelog
+* Tue Dec 15 2026 Bhagyajit Jagdev - 1.0.0-1
+- Version 1.0: region, window and full-screen capture; annotation editor;
+  Screenshots window; presets; JPEG and WebP; text recognition; tray icon.
+
 * Tue Dec 15 2026 Bhagyajit Jagdev - 0.9.0-1
 - The rewrite in Rust with GTK 4 and libadwaita.
