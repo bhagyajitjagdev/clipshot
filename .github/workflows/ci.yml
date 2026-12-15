@@ -1,0 +1,55 @@
+# Build, lint and the tests that need no display (PK-06, PK-10, PK-11).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    container: fedora:44
+    steps:
+      - run: dnf -y install git gcc gtk4-devel libadwaita-devel glib2-devel rust cargo clippy rustfmt
+      - uses: actions/checkout@v4
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: fedora:43
+            deps: dnf -y install git gcc gtk4-devel libadwaita-devel glib2-devel
+          - image: fedora:44
+            deps: dnf -y install git gcc gtk4-devel libadwaita-devel glib2-devel
+          - image: fedora:rawhide
+            deps: dnf -y install git gcc gtk4-devel libadwaita-devel glib2-devel
+          - image: ubuntu:26.04
+            deps: apt-get update && apt-get -y install git curl build-essential libgtk-4-dev libadwaita-1-dev libglib2.0-dev-bin
+          - image: ubuntu:26.10
+            deps: apt-get update && apt-get -y install git curl build-essential libgtk-4-dev libadwaita-1-dev libglib2.0-dev-bin
+          - image: debian:testing
+            deps: apt-get update && apt-get -y install git curl build-essential libgtk-4-dev libadwaita-1-dev libglib2.0-dev-bin
+          - image: archlinux:latest
+            deps: pacman -Syu --noconfirm git base-devel gtk4 libadwaita
+          - image: opensuse/tumbleweed
+            deps: zypper -n install git curl gcc gtk4-devel libadwaita-devel glib2-devel
+    container: ${{ matrix.image }}
+    steps:
+      - run: ${{ matrix.deps }}
+      # One Rust everywhere: distribution Rust may be older than 1.92.
+      - run: curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+      - uses: actions/checkout@v4
+      - run: ~/.cargo/bin/cargo test --workspace --locked
+
+  msrv:
+    runs-on: ubuntu-latest
+    container: fedora:44
+    steps:
+      - run: dnf -y install git gcc gtk4-devel libadwaita-devel glib2-devel
+      - run: curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.92
+      - uses: actions/checkout@v4
+      - run: ~/.cargo/bin/cargo build --workspace --locked
