@@ -25,6 +25,8 @@ jobs:
             deps: dnf -y install git gcc gtk4-devel libadwaita-devel glib2-devel
           - image: fedora:44
             deps: dnf -y install git gcc gtk4-devel libadwaita-devel glib2-devel
+          - image: fedora:45
+            deps: dnf -y install git gcc gtk4-devel libadwaita-devel glib2-devel
           - image: fedora:rawhide
             deps: dnf -y install git gcc gtk4-devel libadwaita-devel glib2-devel
           - image: ubuntu:26.04
