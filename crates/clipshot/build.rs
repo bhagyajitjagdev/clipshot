@@ -23,12 +23,18 @@ fn main() {
     };
     println!("cargo::rustc-env=CLIPSHOT_APP_ID={app_id}");
     println!("cargo::rustc-env=CLIPSHOT_PROFILE={profile}");
-    resources();
+    let icon = if profile == "release" {
+        "clipshot.svg"
+    } else {
+        "clipshot-devel.svg"
+    };
+    resources(app_id, icon);
 }
 
-/// Bundles the style sheet and every icon in data/icons into one GResource.
-/// The file list is generated from the folders, so no icon can be missed.
-fn resources() {
+/// Bundles the style sheet, every icon in data/icons/scalable/actions and
+/// this build's app icon (under its app ID) into one GResource. The file
+/// list is generated from the folders, so no icon can be missed.
+fn resources(app_id: &str, app_icon: &str) {
     // Read at run time: a path compiled into the build script goes stale
     // when the project folder moves.
     let manifest =
@@ -40,6 +46,10 @@ fn resources() {
         data.join("style.css").display()
     );
     println!("cargo::rerun-if-changed={}", icons.display());
+    println!(
+        "cargo::rerun-if-changed={}",
+        data.join("icons").join(app_icon).display()
+    );
     let mut names: Vec<String> = std::fs::read_dir(&icons)
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", icons.display()))
         .filter_map(|e| e.ok())
@@ -56,6 +66,10 @@ fn resources() {
             "    <file preprocess=\"xml-stripblanks\">icons/scalable/actions/{n}</file>"
         );
     }
+    let _ = writeln!(
+        xml,
+        "    <file alias=\"icons/scalable/apps/{app_id}.svg\" preprocess=\"xml-stripblanks\">icons/{app_icon}</file>"
+    );
     xml.push_str("  </gresource>\n</gresources>\n");
     let out = env::var("OUT_DIR").unwrap_or_else(|_| panic!("OUT_DIR is not set"));
     let xml_path = Path::new(&out).join("clipshot.gresource.xml");

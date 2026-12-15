@@ -87,14 +87,12 @@ impl Setup {
         page.set_margin_start(12);
         page.set_margin_end(12);
 
-        let badge = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        badge.add_css_class("setup-badge");
-        badge.set_halign(gtk::Align::Center);
-        let logo = gtk::Image::from_icon_name("clipshot-logo-symbolic");
-        logo.set_pixel_size(44);
-        logo.set_vexpand(true);
-        badge.append(&logo);
-        page.append(&badge);
+        // The app icon, bundled in the resource, so it shows uninstalled too.
+        let icon = gtk::Image::from_icon_name(crate::config::APP_ID);
+        icon.set_pixel_size(96);
+        icon.add_css_class("icon-dropshadow");
+        icon.set_halign(gtk::Align::Center);
+        page.append(&icon);
 
         let title = gtk::Label::new(Some("Capture Anything, Fast"));
         title.add_css_class("title-1");

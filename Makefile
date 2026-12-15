@@ -18,6 +18,9 @@ DEVEL_METAINFO := $(DATA_HOME)/metainfo/$(DEVEL_ID).metainfo.xml
 SCHEMA_DIR    := $(DATA_HOME)/glib-2.0/schemas
 
 # The session bus only notices new service files after a reload.
+# GNOME Shell rescans icons only when a theme folder's time changes, so an
+# icon replaced in place would stay cached until the next login.
+TOUCH_ICONS = touch --no-create
 RELOAD_BUS = gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
 	--method org.freedesktop.DBus.ReloadConfig >/dev/null
 
@@ -71,6 +74,7 @@ dev-install: build
 	$(call fill,"$(ROOT)/data/clipshot.gschema.xml.in",$(DEVEL_ID),,,$(DEVEL_PATH)) > "$(DEVEL_SCHEMA)"
 	install -m 644 "$(ROOT)/data/icons/clipshot-devel.svg" "$(DEVEL_ICON)"
 	install -Dm644 "$(ROOT)/data/icons/scalable/actions/clipshot-logo-symbolic.svg" "$(DEVEL_TRAY)"
+	@$(TOUCH_ICONS) "$(DATA_HOME)/icons/hicolor"
 	install -d "$(dir $(DEVEL_METAINFO))"
 	$(call fill,"$(ROOT)/data/clipshot.metainfo.xml.in",$(DEVEL_ID),$(DEVEL_NAME),,) > "$(DEVEL_METAINFO)"
 	desktop-file-validate "$(DEVEL_DESKTOP)"
@@ -98,6 +102,7 @@ install:
 	cd "$(ROOT)" && CLIPSHOT_PROFILE=release cargo build --release -p clipshot
 	$(MAKE) -C "$(ROOT)" install-data
 	glib-compile-schemas --strict "$(REL_SCHEMA_DIR)"
+	@$(TOUCH_ICONS) "$(DATADIR)/icons/hicolor"
 	@$(RELOAD_BUS)
 
 # Copies an already built release binary and its data files into
