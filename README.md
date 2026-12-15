@@ -1,3 +1,5 @@
+<img src="data/icons/clipshot.svg" width="96" alt="">
+
 # Clipshot
 
 Capture and annotate screenshots on GNOME. Press a shortcut, the screen freezes, drag over what you want (or click a window), then copy, save or mark it up. Built with Rust, GTK 4 and libadwaita for GNOME on Wayland.

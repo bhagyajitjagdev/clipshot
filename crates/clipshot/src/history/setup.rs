@@ -90,10 +90,10 @@ impl Setup {
         let badge = gtk::Box::new(gtk::Orientation::Vertical, 0);
         badge.add_css_class("setup-badge");
         badge.set_halign(gtk::Align::Center);
-        let camera = gtk::Image::from_icon_name("clipshot-camera-symbolic");
-        camera.set_pixel_size(44);
-        camera.set_vexpand(true);
-        badge.append(&camera);
+        let logo = gtk::Image::from_icon_name("clipshot-logo-symbolic");
+        logo.set_pixel_size(44);
+        logo.set_vexpand(true);
+        badge.append(&logo);
         page.append(&badge);
 
         let title = gtk::Label::new(Some("Capture Anything, Fast"));

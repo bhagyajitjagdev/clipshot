@@ -70,7 +70,7 @@ dev-install: build
 	$(call fill,"$(ROOT)/data/clipshot.service.in",$(DEVEL_ID),$(DEVEL_NAME),$(DEVEL_BIN),) > "$(DEVEL_SERVICE)"
 	$(call fill,"$(ROOT)/data/clipshot.gschema.xml.in",$(DEVEL_ID),,,$(DEVEL_PATH)) > "$(DEVEL_SCHEMA)"
 	install -m 644 "$(ROOT)/data/icons/clipshot-devel.svg" "$(DEVEL_ICON)"
-	install -Dm644 "$(ROOT)/data/icons/clipshot-tray-symbolic.svg" "$(DEVEL_TRAY)"
+	install -Dm644 "$(ROOT)/data/icons/scalable/actions/clipshot-logo-symbolic.svg" "$(DEVEL_TRAY)"
 	install -d "$(dir $(DEVEL_METAINFO))"
 	$(call fill,"$(ROOT)/data/clipshot.metainfo.xml.in",$(DEVEL_ID),$(DEVEL_NAME),,) > "$(DEVEL_METAINFO)"
 	desktop-file-validate "$(DEVEL_DESKTOP)"
@@ -112,7 +112,7 @@ install-data:
 	$(call fill,"$(ROOT)/data/clipshot.gschema.xml.in",$(RELEASE_ID),,,$(RELEASE_PATH)) > "$(D)$(REL_SCHEMA)"
 	$(call fill,"$(ROOT)/data/clipshot.metainfo.xml.in",$(RELEASE_ID),Clipshot,,) > "$(D)$(REL_METAINFO)"
 	install -m 644 "$(ROOT)/data/icons/clipshot.svg" "$(D)$(REL_ICON)"
-	install -m 644 "$(ROOT)/data/icons/clipshot-tray-symbolic.svg" "$(D)$(REL_TRAY)"
+	install -m 644 "$(ROOT)/data/icons/scalable/actions/clipshot-logo-symbolic.svg" "$(D)$(REL_TRAY)"
 	desktop-file-validate "$(D)$(REL_DESKTOP)"
 	appstreamcli validate --no-net "$(D)$(REL_METAINFO)"
 

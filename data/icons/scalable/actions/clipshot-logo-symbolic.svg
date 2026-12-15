@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- Clipshot's symbolic icon (top bar, tray, setup page): a selection
+       frame with round handles, lifted out of the card below it. Filled
+       shapes only, so the shell can recolour it. -->
+  <path fill="#2e3436" fill-rule="evenodd" d="M5 1h10v9H5zM7 3v5h6V3z"/>
+  <path fill="#2e3436" d="M6 0.25a1.75 1.75 0 1 1 0 3.5 1.75 1.75 0 0 1 0-3.5zM14 0.25a1.75 1.75 0 1 1 0 3.5 1.75 1.75 0 0 1 0-3.5zM6 7.25a1.75 1.75 0 1 1 0 3.5 1.75 1.75 0 0 1 0-3.5zM14 7.25a1.75 1.75 0 1 1 0 3.5 1.75 1.75 0 0 1 0-3.5z"/>
+  <path fill="#2e3436" d="M2 6a1 1 0 0 1 1 1v6h6v-.5a1 1 0 0 1 2 0v.5a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a1 1 0 0 1 1-1z"/>
+</svg>
