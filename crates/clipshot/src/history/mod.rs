@@ -134,6 +134,9 @@ impl History {
         self.0
             .setup
             .set_desktop(&caps::ExtensionState::Inactive, false);
+        self.0
+            .setup
+            .set_text_recognition(Some(&["English".to_owned()]));
         self.0.setup.set_login(true);
         self.0.rebuild();
     }
@@ -1061,12 +1064,14 @@ impl Inner {
         glib::spawn_future_local(async move {
             let granted = crate::platform::capture::permission_granted().await;
             let caps = caps::Caps::probe().await;
+            let languages = crate::platform::ocr::languages().await;
             if let Some(inner) = weak.upgrade()
                 && !inner.frozen.get()
             {
                 let before = inner.granted.replace(granted);
                 inner.setup.set_capture(granted);
                 inner.setup.set_caps(&caps);
+                inner.setup.set_text_recognition(languages.as_deref());
                 if before != granted {
                     inner.rebuild();
                 }

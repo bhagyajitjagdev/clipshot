@@ -23,6 +23,7 @@ pub enum Cmd {
 pub enum Topic {
     Outlines,
     Tray,
+    TextRecognition,
     Clipboard,
 }
 
@@ -72,6 +73,8 @@ pub struct Setup {
     outlines_details: gtk::Button,
     tray: Status,
     tray_details: gtk::Button,
+    ocr: Status,
+    ocr_details: gtk::Button,
     login: adw::SwitchRow,
     quiet: std::cell::Cell<bool>,
 }
@@ -153,6 +156,12 @@ impl Setup {
         tray.row.add_suffix(&tray_details);
         list.append(&tray.row);
 
+        // Optional, like outlines and the tray (owner, 2026-12-15).
+        let ocr = Status::new("Text Recognition");
+        let ocr_details = details_button();
+        ocr.row.add_suffix(&ocr_details);
+        list.append(&ocr.row);
+
         let login = adw::SwitchRow::builder()
             .title("Start at Login")
             .subtitle("Starts in the background, so the shortcuts work at once")
@@ -190,6 +199,8 @@ impl Setup {
             outlines_details: outlines_details.clone(),
             tray,
             tray_details: tray_details.clone(),
+            ocr,
+            ocr_details: ocr_details.clone(),
             login: login.clone(),
             quiet: std::cell::Cell::new(false),
         });
@@ -202,6 +213,7 @@ impl Setup {
         clipboard_details.connect_clicked(send(Cmd::Details(Topic::Clipboard)));
         outlines_details.connect_clicked(send(Cmd::Details(Topic::Outlines)));
         tray_details.connect_clicked(send(Cmd::Details(Topic::Tray)));
+        ocr_details.connect_clicked(send(Cmd::Details(Topic::TextRecognition)));
         take.connect_clicked(send(Cmd::TakeScreenshot));
         let weak = Rc::downgrade(&setup);
         login.connect_active_notify(move |row| {
@@ -285,6 +297,31 @@ impl Setup {
         self.tray_details.set_visible(!tray_host);
     }
 
+    /// The languages Tesseract reads, or `None` when it is not installed
+    /// (W-09).
+    pub fn set_text_recognition(&self, languages: Option<&[String]>) {
+        match languages {
+            Some(langs) => {
+                let subtitle = if langs.is_empty() {
+                    "No language data installed".to_owned()
+                } else {
+                    langs.join(", ")
+                };
+                self.ocr.set(
+                    !langs.is_empty(),
+                    if langs.is_empty() { "" } else { "Ready" },
+                    &subtitle,
+                );
+                self.ocr_details.set_visible(langs.is_empty());
+            }
+            None => {
+                self.ocr
+                    .set(false, "", "Install Tesseract to copy text from screenshots");
+                self.ocr_details.set_visible(true);
+            }
+        }
+    }
+
     pub fn set_login(&self, on: bool) {
         self.quiet.set(true);
         self.login.set_active(on);
@@ -306,6 +343,13 @@ pub fn details(topic: Topic) -> (&'static str, &'static str) {
             "Window Outlines",
             "Outlining the window under the pointer, so one click captures it, needs the \
              Clipshot GNOME Shell extension. Everything else works without it.",
+        ),
+        Topic::TextRecognition => (
+            "Text Recognition",
+            "Copy Text from Image, in the capture overlay's More menu, reads text with the \
+             Tesseract program, which is not installed by default. Install it with: \
+             sudo dnf install tesseract. English comes with it; other languages are in \
+             the tesseract-langpack packages.",
         ),
         Topic::Tray => (
             "Tray Icon",

@@ -10,6 +10,57 @@ pub fn available() -> bool {
     glib::find_program_in_path("tesseract").is_some()
 }
 
+/// The languages tesseract can read, as names people know, or `None` when
+/// it is not installed (for the setup page).
+pub async fn languages() -> Option<Vec<String>> {
+    if !available() {
+        return None;
+    }
+    let process = gio::Subprocess::newv(
+        &[
+            std::ffi::OsStr::new("tesseract"),
+            std::ffi::OsStr::new("--list-langs"),
+        ],
+        gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
+    )
+    .ok()?;
+    let (out, _) = process.communicate_future(None).await.ok()?;
+    let text = out
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    Some(language_names(&text))
+}
+
+/// Tesseract's `--list-langs` output as names; the first line is a heading
+/// and `osd` (page orientation) is not a language.
+fn language_names(list: &str) -> Vec<String> {
+    list.lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|code| !code.is_empty() && *code != "osd")
+        .map(|code| {
+            match code {
+                "eng" => "English",
+                "deu" => "German",
+                "fra" => "French",
+                "spa" => "Spanish",
+                "ita" => "Italian",
+                "por" => "Portuguese",
+                "nld" => "Dutch",
+                "rus" => "Russian",
+                "hin" => "Hindi",
+                "jpn" => "Japanese",
+                "kor" => "Korean",
+                "chi_sim" => "Chinese (Simplified)",
+                "chi_tra" => "Chinese (Traditional)",
+                "ara" => "Arabic",
+                other => other,
+            }
+            .to_owned()
+        })
+        .collect()
+}
+
 /// The text in `image`, recognised off the main loop; `Err` says why not
 /// in one sentence.
 pub async fn recognise(image: gdk::Texture) -> Result<String, String> {
@@ -60,6 +111,15 @@ fn tidy(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_list_reads_as_names() {
+        let list = "List of available languages in \"/usr/share/tesseract/tessdata/\" (3):\neng\nosd\nxyz\n";
+        assert_eq!(
+            language_names(list),
+            vec!["English".to_owned(), "xyz".to_owned()]
+        );
+    }
 
     #[test]
     fn tidies_tesseract_output() {
