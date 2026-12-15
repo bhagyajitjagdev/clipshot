@@ -1,98 +1,43 @@
 # Contributing to Clipshot
 
-Thanks for your interest in contributing to Clipshot! This guide will help you get started.
+Thanks for helping. Bug reports with steps to reproduce, your GNOME version and the output of `clipshot --print-caps` are the most useful start.
 
-## Development Setup
+## Layout
 
-### Prerequisites
+| Path | What is there |
+|---|---|
+| `crates/clipshot-core` | No GTK: geometry, the selection state machine, docking of the toolbar, window picking, the annotation model and editor logic, undo, pixel effects (blur, pixelate), file names, settings keys, the action table. Everything here has unit tests. |
+| `crates/clipshot` | The GTK app: `app.rs` (resident application and actions), `flow.rs` (what happens after a capture), `overlay/` (capture overlay), `editor/` (annotation editor), `history/` (Screenshots window and setup page), `prefs.rs` (Preferences), `platform/` (portals, clipboard, notifications, shortcuts, tray, window list, capability probe), `dump.rs` (UI renders), `cli.rs` (check commands). |
+| `extension/` | The read-only GNOME Shell extension that reports window positions. Keep it small and readable. |
+| `data/` | Desktop file, D-Bus service, schema and metainfo templates, style sheet, icons, screenshots. The schema is generated: `make schema`. |
+| `packaging/` | RPM spec and Arch PKGBUILD; `.copr/Makefile` builds the source RPM for Copr. |
+| `tools/headless.sh` | Runs a command against a private headless compositor, so test windows never appear on your desktop. |
 
-- Fedora 43+ (or any distro with GNOME 48+ on Wayland)
-- Python 3.13+
-- System packages:
+## Building and checking
 
-```bash
-# Fedora
-sudo dnf install python3-gobject gtk4 gtk3 libappindicator-gtk3 wl-clipboard
-
-# Ubuntu/Debian (untested)
-sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-gtk-3.0 gir1.2-appindicator3-0.1 wl-clipboard
+```sh
+make gate          # cargo fmt --check, clippy with warnings as errors, all tests
+make dev-install   # development build (app ID ...Clipshot.Devel, Super+Shift+U / Super+Shift+I)
+make ui-dump       # renders every window to target/ui-dump/ and checks their pixels
 ```
 
-- GNOME Shell extension: [AppIndicator Support](https://extensions.gnome.org/extension/615/appindicator-support/)
+The development build has its own app ID, settings and shortcuts, so it runs next to an installed Clipshot.
 
-### Running Locally
+Check commands: `clipshot --version`, `--print-caps`, `--print-monitors`, `--print-settings`, `--dump-ui SURFACE OUT.png`, `--self-test capture OUT.png | save DIR [png|jpeg|webp] | notify KIND | import FILE | prefs`, `--edit FILE`.
 
-```bash
-git clone https://github.com/bhagyajitjagdev/clipshot.git
-cd clipshot
+Test hooks (environment variables): `CLIPSHOT_FIXTURE_CAPTURE=FILE.png` uses a picture instead of the portal; `CLIPSHOT_FORCE_CAPTURE_FAILURE=unavailable|not-allowed|timeout|failed`; `CLIPSHOT_OVERLAY_SCRIPT="x,y,w,h:action"` and `CLIPSHOT_EDITOR_SCRIPT="tool:rectangle;drag:…;action:save"` drive the windows; `CLIPSHOT_OVERLAY_TIMEOUT=N`; `--debug` or `CLIPSHOT_DEBUG=1` for detailed logs. `HEADLESS_SHELL_EXTENSION=extension tools/headless.sh COMMAND` runs a private GNOME Shell with the extension enabled.
 
-# Start the tray app
-python3 main.py
+Real captures flash the screen and play GNOME's shutter sound; prefer the fixture capturer and `tools/headless.sh`.
 
-# Or run capture directly (without tray)
-python3 clipshot.py
-```
+## Rules the code follows
 
-No virtual environment needed — Clipshot uses system PyGObject packages which aren't pip-installable.
+- Logic that needs no display goes in `clipshot-core`, with tests.
+- No `unwrap()` or `expect()` on files, D-Bus replies or user input: a failure becomes one plain sentence in a notification or toast.
+- Slow work (encoding, decoding, thumbnails, text recognition) runs off the main loop.
+- Workarounds for what GNOME or Wayland cannot do carry a `PLATFORM-LIMIT(Lxx)` comment saying what would replace them. Ask `platform::caps` what the desktop offers instead of checking a GNOME version.
+- Supported versions: GTK 4.20, libadwaita 1.8 and Rust 1.92 or newer; the build features keep newer API out.
+- Every new GNOME release must be added to `extension/metadata.json`, or the Shell will not load the extension.
 
-## Project Structure
+## Commits
 
-```
-clipshot/
-├── main.py        # Entry point — launches the tray
-├── tray.py        # System tray (GTK3 + AppIndicator3)
-├── clipshot.py    # Capture overlay (GTK4)
-├── config.py      # Shared configuration
-└── clipshot.sh    # Shell wrapper for GNOME keybinding
-```
-
-Key architectural constraint: **GTK3 and GTK4 cannot coexist in the same process.** The tray (AppIndicator3) requires GTK3, while the overlay uses GTK4. This is why there are two separate processes.
-
-The two-process split is the most important architectural detail to understand before contributing.
-
-## How to Contribute
-
-### Reporting Bugs
-
-- Open an issue with steps to reproduce
-- Include your distro, GNOME version, and Wayland compositor
-- Paste any terminal output from running `python3 main.py`
-
-### Suggesting Features
-
-- Open an issue describing the feature and why it's useful
-- If it's a capture mode or UI change, a mockup/sketch helps
-
-### Submitting Code
-
-1. Fork the repo
-2. Create a feature branch (`git checkout -b feature/my-feature`)
-3. Make your changes
-4. Test manually — run `python3 main.py` and verify the full flow:
-   - Tray icon appears
-   - Take Screenshot works (drag, select action, verify result)
-   - Keyboard shortcut works
-   - Settings changes persist
-5. Commit with a clear message
-6. Open a pull request
-
-### Code Style
-
-- Standard Python — no formatter enforced yet, just keep it clean
-- No external pip dependencies — everything must work with system packages + stdlib
-- Keep the two-process boundary clean: tray (GTK3) never imports GTK4, capture (GTK4) never imports GTK3
-- `config.py` is the shared module between both processes
-
-### Areas Where Help is Wanted
-
-Good first contributions:
-
-- **Selection dimensions display** (Phase 1.1) — show W×H while dragging
-- **Crosshair guides** (Phase 1.2) — cursor guidelines before drag
-- **Fullscreen capture** (Phase 2.1) — capture without selection overlay
-- **Testing on other distros** — Ubuntu, Arch, openSUSE with GNOME Wayland
-- **Bug reports** — especially around multi-monitor setups
-
-## Questions?
-
-Open an issue or start a discussion. No question is too small.
+Short commit messages that say what changed for the user. One change per commit, with `make gate` passing.
