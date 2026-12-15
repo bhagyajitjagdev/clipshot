@@ -62,15 +62,25 @@ make ext-install
 
 Optional programs: `wl-clipboard` (copying from a notification when no Clipshot window is open) and `tesseract` (copying text from screenshots).
 
-### Uninstall
+## Uninstall
+
+Before removing it, turn off **Start at Login** (in Clipshot's Preferences or setup page), and if you like, remove its keyboard shortcuts and screenshot permission in **Settings › Apps › Clipshot**.
+
+Installed from Copr:
 
 ```sh
-sudo dnf remove clipshot gnome-shell-extension-clipshot   # Copr package
-make uninstall PREFIX=$HOME/.local                        # from source: every installed file and the autostart entry
-make ext-uninstall
+sudo dnf remove clipshot gnome-shell-extension-clipshot
+sudo dnf copr remove bhagyajitjagdev/clipshot   # removes the repository too
 ```
 
-The keyboard shortcuts belong to GNOME; remove them in **Settings › Apps › Clipshot**.
+Installed from source, in the cloned folder:
+
+```sh
+make uninstall PREFIX=$HOME/.local   # every installed file and the Start at Login entry
+make ext-uninstall                   # the window-outline extension
+```
+
+To also forget Clipshot's preferences, run `dconf reset -f /io/github/bhagyajitjagdev/Clipshot/`. Your screenshots stay where they were saved. If you uninstalled with Start at Login still on, delete `~/.config/autostart/io.github.bhagyajitjagdev.Clipshot.desktop`.
 
 ## Keys
 
