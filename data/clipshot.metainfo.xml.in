@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata (PK-04). @APP_ID@ and @NAME@ are filled in at install. -->
+<component type="desktop-application">
+  <id>@APP_ID@</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>@NAME@</name>
+  <summary>Capture and annotate screenshots</summary>
+  <developer id="io.github.bhagyajitjagdev">
+    <name>Bhagyajit Jagdev</name>
+  </developer>
+  <description>
+    <p>
+      Clipshot captures part of the screen, a single window or the whole screen
+      on GNOME, then copies, saves or annotates it in a few keystrokes.
+    </p>
+    <ul>
+      <li>Drag over a frozen screen, with a magnifier, guides and the size in pixels</li>
+      <li>Hover a window and click to capture just that window, with the optional Clipshot Shell extension</li>
+      <li>Copy, save, or both, named from a pattern, as PNG, JPEG or WebP</li>
+      <li>Annotate with rectangles, arrows, text, step numbers, a highlighter and redaction</li>
+      <li>Browse, copy, annotate or drag out earlier screenshots</li>
+      <li>Copy the text in a screenshot, with Tesseract installed</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">@APP_ID@.desktop</launchable>
+  <url type="homepage">https://github.com/bhagyajitjagdev/clipshot</url>
+  <url type="bugtracker">https://github.com/bhagyajitjagdev/clipshot/issues</url>
+  <url type="vcs-browser">https://github.com/bhagyajitjagdev/clipshot</url>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>clipshot</binary>
+    <dbus type="user">@APP_ID@</dbus>
+  </provides>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <branding>
+    <color type="primary" scheme_preference="light">#99c1f1</color>
+    <color type="primary" scheme_preference="dark">#1a5fb4</color>
+  </branding>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Hover a window to capture just that window</caption>
+      <image>https://raw.githubusercontent.com/bhagyajitjagdev/clipshot/main/data/screenshots/overlay-window.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Drag a region and choose what to do with it</caption>
+      <image>https://raw.githubusercontent.com/bhagyajitjagdev/clipshot/main/data/screenshots/overlay-selected.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Annotate with shapes, text, step numbers and redaction</caption>
+      <image>https://raw.githubusercontent.com/bhagyajitjagdev/clipshot/main/data/screenshots/editor-select.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Earlier screenshots, grouped by day</caption>
+      <image>https://raw.githubusercontent.com/bhagyajitjagdev/clipshot/main/data/screenshots/history.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.9.0" date="2026-12-15">
+      <description>
+        <p>The rewrite in Rust with GTK 4 and libadwaita, before version 1.0.</p>
+      </description>
+    </release>
+  </releases>
+</component>
