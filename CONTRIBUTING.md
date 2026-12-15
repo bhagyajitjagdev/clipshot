@@ -41,3 +41,13 @@ Real captures flash the screen and play GNOME's shutter sound; prefer the fixtur
 ## Commits
 
 Short commit messages that say what changed for the user. One change per commit, with `make gate` passing.
+
+## Branches and releases
+
+Work happens on `development` (or a branch made from it), and pull requests go into `development`. `main` only receives releases: every merge into `main` is a new version.
+
+To release:
+
+1. On `development`, run `make bump VERSION=X.Y.Z`: a patch for fixes, a minor version for new features. It sets the version in `Cargo.toml`, `Cargo.lock`, the RPM spec, the AppStream metadata and the PKGBUILD.
+2. Write the release notes where it says "Describe the changes here." (the spec's changelog and the metainfo's `<release>`), commit, and open a pull request from `development` into `main`. CI refuses one whose version is already released or whose notes are missing.
+3. Merge it. The Release workflow tags the merge `vX.Y.Z` and makes a GitHub release from the notes, and Copr builds the package from `main`, so `dnf upgrade` offers it.

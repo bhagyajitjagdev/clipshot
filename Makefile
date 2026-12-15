@@ -46,13 +46,20 @@ AUTOSTART    := $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/autostart/$(RELEASE_ID)
 # Fill a template: $(call fill,template,app-id,name,binary,schema-path)
 fill = sed -e 's|@APP_ID@|$(2)|g' -e 's|@NAME@|$(3)|g' -e 's|@BINARY@|$(4)|g' -e 's|@SCHEMA_PATH@|$(5)|g' $(1)
 
-.PHONY: build gate schema dev-install dev-uninstall ui-dump install install-data uninstall ext-install ext-uninstall
+.PHONY: build gate bump schema dev-install dev-uninstall ui-dump install install-data uninstall ext-install ext-uninstall
 
 build:
 	cd "$(ROOT)" && cargo build -p clipshot
 
 gate:
 	cd "$(ROOT)" && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+	python3 "$(ROOT)/tools/version.py" check
+
+# Sets a new version in every file that carries it, with release notes to
+# fill in: make bump VERSION=1.0.1. Merging it into main releases it.
+bump:
+	@test -n "$(VERSION)" || { echo "usage: make bump VERSION=X.Y.Z"; exit 1; }
+	python3 "$(ROOT)/tools/version.py" bump "$(VERSION)"
 
 # Regenerates the settings schema template from the key list in
 # crates/clipshot-core/src/settings.rs.
