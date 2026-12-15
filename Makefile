@@ -60,10 +60,14 @@ schema:
 	cd "$(ROOT)" && cargo run -q -p clipshot-core --example gen_schema > data/clipshot.gschema.xml.in
 
 # Renders every surface with fixture data into target/ui-dump/, inside a
-# private headless compositor (nothing appears on the desktop).
+# private headless compositor (nothing appears on the desktop). It brings
+# its own compiled schema, so the dev build need not be installed.
 ui-dump: build
-	"$(ROOT)/tools/headless.sh" "$(DEVEL_BIN)" --dump-ui core "$(ROOT)/target/ui-dump"
-	HEADLESS_MONITOR=1920x1080 "$(ROOT)/tools/headless.sh" "$(DEVEL_BIN)" --dump-ui editor "$(ROOT)/target/ui-dump"
+	install -d "$(ROOT)/target/schemas"
+	$(call fill,"$(ROOT)/data/clipshot.gschema.xml.in",$(DEVEL_ID),,,$(DEVEL_PATH)) > "$(ROOT)/target/schemas/$(DEVEL_ID).gschema.xml"
+	glib-compile-schemas --strict "$(ROOT)/target/schemas"
+	GSETTINGS_SCHEMA_DIR="$(ROOT)/target/schemas" "$(ROOT)/tools/headless.sh" "$(DEVEL_BIN)" --dump-ui core "$(ROOT)/target/ui-dump"
+	GSETTINGS_SCHEMA_DIR="$(ROOT)/target/schemas" HEADLESS_MONITOR=1920x1080 "$(ROOT)/tools/headless.sh" "$(DEVEL_BIN)" --dump-ui editor "$(ROOT)/target/ui-dump"
 
 # Installs the development build's desktop file, D-Bus service, settings
 # schema and icon under ~/.local/share, pointing at target/debug/clipshot.

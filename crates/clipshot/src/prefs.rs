@@ -845,7 +845,10 @@ fn outline_subtitle(caps: &caps::Caps) -> &'static str {
     match caps.extension.state {
         caps::ExtensionState::Active => "Clipshot Shell extension is active",
         caps::ExtensionState::Inactive => {
-            "The Clipshot Shell extension is off, or needs a log out and in"
+            "The Clipshot Shell extension is turned off: switch this off and on to turn it on"
+        }
+        caps::ExtensionState::NeedsLogin => {
+            "Log out and back in to finish installing the Clipshot Shell extension"
         }
         caps::ExtensionState::OutOfDate => {
             "The Clipshot Shell extension does not support this GNOME version"
