@@ -48,7 +48,9 @@ jobs:
             deps: zypper -n install git curl gcc gtk4-devel libadwaita-devel glib2-devel
     container: ${{ matrix.image }}
     steps:
-      - run: ${{ matrix.deps }}
+      # Mirrors time out now and then: try the install three times.
+      - run: for try in 1 2 3; do ${{ matrix.deps }} && exit 0; sleep 30; done; exit 1
+        shell: sh
       # One Rust everywhere: distribution Rust may be older than 1.92.
       - run: curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
       - uses: actions/checkout@v7
