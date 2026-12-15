@@ -1,0 +1,32 @@
+[package]
+name = "clipshot"
+description = "Screenshot capture and annotation for GNOME"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "clipshot"
+path = "src/main.rs"
+
+[dependencies]
+clipshot-core.workspace = true
+gtk.workspace = true
+adw.workspace = true
+gdk-wayland.workspace = true
+serde.workspace = true
+log.workspace = true
+serde_json.workspace = true
+futures-util.workspace = true
+ashpd.workspace = true
+ksni.workspace = true
+jpeg-encoder.workspace = true
+image-webp.workspace = true
+
+[build-dependencies]
+glib-build-tools = "0.22"
+
+[lints]
+workspace = true

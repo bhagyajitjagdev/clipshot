@@ -1,121 +1,76 @@
+<img src="data/icons/clipshot.svg" width="96" alt="">
+
 # Clipshot
 
-A native Wayland screenshot tool for GNOME. No hacks, no X11 fallbacks — just the XDG Desktop Portal and GTK.
+Capture and annotate screenshots on GNOME. Press a shortcut, the screen freezes, drag over what you want (or click a window), then copy, save or mark it up. Built with Rust, GTK 4 and libadwaita for GNOME on Wayland.
 
-Clipshot gives you a ShareX/ksnip-style workflow on Wayland: press a shortcut, drag to select, pick an action.
+![Hover a window to capture just that window](data/screenshots/overlay-window.png)
 
 ## Features
 
-- **Drag-to-select** — freeze the screen, drag a region, get a context menu
-- **Fullscreen capture** — capture the entire screen with one shortcut
-- **Copy or save** — copy image to clipboard, save to disk, or both
-- **Selection helpers** — crosshair guides for alignment, live W×H dimensions while dragging
-- **System tray** — always accessible, configure from the tray menu
-- **Keyboard shortcuts** — `Super+U` for region, `Super+I` for fullscreen, all configurable
-- **Autostart** — starts on login automatically
-- **Native Wayland** — uses the XDG Desktop Portal, works without any workarounds
+- **Region capture** (`Super+U`): drag over a frozen screen with a magnifier, guides and the size in pixels; move or resize the selection with the mouse or the arrow keys. `Enter` runs your default action.
+- **Full-screen capture** (`Super+I`), and a three-second delay from the menu.
+- **Window capture**: hover a window to outline it, click to select it (needs the optional Clipshot Shell extension).
+- **Copy, save, or both**: file names from a pattern (`Screenshot from %Y-%m-%d %H-%M-%S`), PNG, JPEG or WebP, and presets of your own in the More menu, such as "Save to Desktop".
+- **Annotation editor**: rectangles, ellipses, arrows, lines, pen, highlighter, text, numbered steps, blur or pixelate, crop; undo and redo; everything stays editable until you copy or save.
+- **Screenshots window**: your saved screenshots grouped by day, to copy, annotate, drag out or delete.
+- **Copy text from an image** with [Tesseract](https://github.com/tesseract-ocr/tesseract), and copy a colour under the magnifier with `C`.
+- An optional tray icon, notifications with Save and Annotate buttons, and a setup page that says what works on your desktop.
 
-### Context Menu Actions
+| Select a region | Annotate | Earlier screenshots |
+|---|---|---|
+| ![](data/screenshots/overlay-selected.png) | ![](data/screenshots/editor-select.png) | ![](data/screenshots/history.png) |
 
-After selecting a region (or on fullscreen capture), a menu appears:
+## Where it runs
 
-| Action | What it does |
-|--------|-------------|
-| Save | Save PNG to `~/Pictures/Screenshots/` |
-| Save and copy path | Save + copy file path to clipboard |
-| Save and copy image | Save + copy image to clipboard |
-| Copy image | Copy image to clipboard (no file saved) |
+Clipshot is made for **GNOME 49 or newer on Wayland**, the target of the native packages. GNOME's screenshot and global-shortcut portals do the capturing and the key bindings, so Clipshot needs no special access to your session. Other desktops are best-effort: capture works wherever the screenshot portal does, while window outlines are GNOME-only. GNOME does not let apps outline windows by themselves, so that part comes from a small read-only Shell extension, packaged separately.
 
 ## Install
 
-### Prerequisites
+### Fedora (Copr)
 
-Fedora 43+ with GNOME on Wayland (other distros may work but are untested).
+Packages for Fedora 43 and newer are coming to Copr; the commands will be here once the project is up.
 
-```bash
-# Install system dependencies
-sudo dnf install python3-gobject gtk4 gtk3 libappindicator-gtk3 wl-clipboard
-```
+### From source
 
-You also need the [AppIndicator GNOME extension](https://extensions.gnome.org/extension/615/appindicator-support/) for the system tray icon.
+You need Rust 1.92 or newer, and the GTK 4.20 and libadwaita 1.8 development files.
 
-### Setup
+```sh
+# Fedora
+sudo dnf install gcc gtk4-devel libadwaita-devel glib2-devel desktop-file-utils appstream
 
-```bash
 git clone https://github.com/bhagyajitjagdev/clipshot.git
 cd clipshot
-
-# Start Clipshot
-python3 main.py
+make install PREFIX=$HOME/.local
 ```
 
-That's it. The tray icon appears, keyboard shortcuts are registered, and autostart is enabled.
+Open **Clipshot** from the app grid. The first time, GNOME asks you to add the keyboard shortcuts (`Super+U`, `Super+I`) and, from the setup page, to allow screen capture. Turn on **Start at Login** there or in Preferences, so the shortcuts work right after you log in.
 
-## Usage
+For window outlines, install the extension and enable it after your next login:
 
-### Region screenshot
-
-1. Press `Super+U` (or click the tray icon → Take Region Screenshot)
-2. The screen freezes — crosshair guides follow your cursor
-3. Drag to select a region (dimensions shown while dragging)
-4. Pick an action from the context menu
-5. Done — a notification confirms the action
-
-### Fullscreen capture
-
-1. Press `Super+I` (or click the tray icon → Fullscreen Capture)
-2. The screen captures and a context menu appears at center
-3. Pick an action
-
-### Cancel
-
-Press `Escape` at any time to cancel. You can also dismiss the context menu and re-drag to select a different region.
-
-### Tray menu
-
-Click the tray icon to access:
-
-- **Take Region Screenshot (Super+U)** — drag to select
-- **Fullscreen Capture (Super+I)** — capture entire screen
-- **Open Screenshots Folder** — open save directory in file manager
-- **Save to:** — change where screenshots are saved
-- **Keyboard Shortcuts** — edit all shortcuts in one dialog
-- **Start on login** — toggle autostart
-- **Quit**
-
-## Configuration
-
-Config file: `~/.config/clipshot/config.toml`
-
-```toml
-save_directory = "/home/you/Pictures/Screenshots"
-shortcut_region = "<Super>u"
-shortcut_fullscreen = "<Super>i"
+```sh
+make ext-install
+# log out and in, then turn on "Clipshot Window Outlines" in the Extensions app
 ```
 
-## How it Works
+Optional programs: `wl-clipboard` (copying from a notification when no Clipshot window is open) and `tesseract` (copying text from screenshots).
 
-Clipshot uses the **XDG Desktop Portal** (`org.freedesktop.portal.Screenshot`) with `interactive: false` to silently capture the screen. The capture is loaded into a fullscreen GTK4 overlay where you select a region. The cropped image is saved/copied via `wl-copy`.
+### Uninstall
 
-The app runs as two processes:
-- **Tray** (GTK3 + AppIndicator3) — persistent, manages settings and shortcuts
-- **Capture** (GTK4) — spawned per screenshot, exits after action
+```sh
+make uninstall PREFIX=$HOME/.local   # removes every installed file and the autostart entry
+make ext-uninstall
+```
 
-This split exists because AppIndicator3 requires GTK3, while the overlay uses GTK4 for native Wayland support. GTK3 and GTK4 can't coexist in one process.
+The keyboard shortcuts belong to GNOME; remove them in **Settings › Apps › Clipshot**.
 
-## Roadmap
+## Keys
 
-Upcoming:
-
-- Delay/timer capture
-- Active window capture
-- Multi-monitor support
-- Annotation tools
-- Capture history
+In the capture overlay: drag to select, `Enter` default action, `Ctrl+C` copy, `Ctrl+S` save, `E` annotate, `F` whole screen, arrows nudge, `Z` magnifier, `G` guides, `C` copy colour, `?` all keys, `Esc` cancel. In the editor: `V R E A L P H T N B C` choose tools, `1`–`8` colours, `[` `]` stroke, `Ctrl+Z` undo, `Ctrl+?` all keys.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup instructions and guidelines.
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

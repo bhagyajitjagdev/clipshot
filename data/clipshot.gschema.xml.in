@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Generated from crates/clipshot-core/src/settings.rs by `make schema`. Do not edit. -->
+<schemalist>
+  <schema id="@APP_ID@" path="@SCHEMA_PATH@">
+    <key name="default-action" type="s">
+      <choices>
+        <choice value="copy"/>
+        <choice value="save"/>
+        <choice value="save-and-copy"/>
+        <choice value="edit"/>
+      </choices>
+      <default>'copy'</default>
+      <summary>What Enter does in the capture overlay</summary>
+    </key>
+    <key name="capture-on-release" type="b">
+      <default>false</default>
+      <summary>Run the default action as soon as the selection is made</summary>
+    </key>
+    <key name="also-copy-after-save" type="s">
+      <choices>
+        <choice value="nothing"/>
+        <choice value="image"/>
+        <choice value="path"/>
+      </choices>
+      <default>'nothing'</default>
+      <summary>What to copy after saving</summary>
+    </key>
+    <key name="show-notifications" type="b">
+      <default>true</default>
+      <summary>Show a notification after each capture</summary>
+    </key>
+    <key name="save-folder" type="s">
+      <default>''</default>
+      <summary>Folder for saved captures; empty means Pictures/Screenshots</summary>
+    </key>
+    <key name="file-name-pattern" type="s">
+      <default>'Screenshot from %Y-%m-%d %H-%M-%S'</default>
+      <summary>File name pattern for saved captures</summary>
+    </key>
+    <key name="image-format" type="s">
+      <choices>
+        <choice value="png"/>
+        <choice value="jpeg"/>
+        <choice value="webp"/>
+      </choices>
+      <default>'png'</default>
+      <summary>Format of saved captures</summary>
+    </key>
+    <key name="image-quality" type="i">
+      <range min="1" max="100"/>
+      <default>90</default>
+      <summary>Quality of JPEG and WebP files</summary>
+    </key>
+    <key name="if-exists" type="s">
+      <choices>
+        <choice value="add-number"/>
+        <choice value="overwrite"/>
+        <choice value="ask"/>
+      </choices>
+      <default>'add-number'</default>
+      <summary>What to do when the file name is taken</summary>
+    </key>
+    <key name="presets" type="a(sss)">
+      <default>@a(sss) []</default>
+      <summary>Named actions in the overlay's More menu: name, action, save folder</summary>
+    </key>
+    <key name="show-tray-icon" type="b">
+      <default>true</default>
+      <summary>Show an icon in the top bar when a tray host is available</summary>
+    </key>
+    <key name="magnifier" type="s">
+      <choices>
+        <choice value="always"/>
+        <choice value="shift"/>
+        <choice value="never"/>
+      </choices>
+      <default>'always'</default>
+      <summary>When the magnifier is shown</summary>
+    </key>
+    <key name="crosshair-guides" type="b">
+      <default>true</default>
+      <summary>Show guide lines through the pointer</summary>
+    </key>
+    <key name="show-hints" type="b">
+      <default>true</default>
+      <summary>Show the hint bar in the capture overlay</summary>
+    </key>
+    <key name="remember-last-selection" type="b">
+      <default>false</default>
+      <summary>Show the previous area as an outline</summary>
+    </key>
+    <key name="outline-windows" type="b">
+      <default>true</default>
+      <summary>Outline windows on hover when the Shell extension is active</summary>
+    </key>
+    <key name="delay-seconds" type="i">
+      <range min="0" max="60"/>
+      <default>0</default>
+      <summary>Seconds to wait before the screen is captured</summary>
+    </key>
+    <key name="editor-default-tool" type="s">
+      <choices>
+        <choice value="select"/>
+        <choice value="rectangle"/>
+        <choice value="ellipse"/>
+        <choice value="arrow"/>
+        <choice value="line"/>
+        <choice value="pen"/>
+        <choice value="highlighter"/>
+        <choice value="text"/>
+        <choice value="step"/>
+        <choice value="redact"/>
+      </choices>
+      <default>'arrow'</default>
+      <summary>Tool selected when the editor opens</summary>
+    </key>
+    <key name="editor-default-color" type="s">
+      <default>'#e01b24'</default>
+      <summary>Colour selected when the editor opens</summary>
+    </key>
+    <key name="editor-text-font" type="s">
+      <default>'Adwaita Sans'</default>
+      <summary>Font for text annotations</summary>
+    </key>
+    <key name="editor-stroke-size" type="s">
+      <choices>
+        <choice value="small"/>
+        <choice value="medium"/>
+        <choice value="large"/>
+      </choices>
+      <default>'medium'</default>
+      <summary>Stroke size selected when the editor opens</summary>
+    </key>
+    <key name="editor-close-after-finish" type="b">
+      <default>true</default>
+      <summary>Close the editor after Copy or Save</summary>
+    </key>
+    <key name="editor-keep-tool" type="b">
+      <default>true</default>
+      <summary>Keep the tool selected after drawing</summary>
+    </key>
+    <key name="editor-remember-style" type="b">
+      <default>true</default>
+      <summary>Remember the last style of each tool</summary>
+    </key>
+    <key name="captures-taken" type="i">
+      <range min="0" max="2147483647"/>
+      <default>0</default>
+      <summary>Number of captures taken, for the first-run hints</summary>
+    </key>
+    <key name="file-counter" type="i">
+      <range min="0" max="2147483647"/>
+      <default>0</default>
+      <summary>Value of the %i token in file names</summary>
+    </key>
+    <key name="last-selection" type="(sdddd)">
+      <default>('', 0.0, 0.0, 0.0, 0.0)</default>
+      <summary>Previous selection: monitor connector, x, y, width, height</summary>
+    </key>
+    <key name="recent-colors" type="as">
+      <default>@as []</default>
+      <summary>Recently used custom colours</summary>
+    </key>
+    <key name="config-imported" type="b">
+      <default>false</default>
+      <summary>Whether the old config.toml has been imported</summary>
+    </key>
+  </schema>
+</schemalist>

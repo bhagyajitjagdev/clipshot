@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = ["crates/clipshot-core", "crates/clipshot"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+repository = "https://github.com/bhagyajitjagdev/clipshot"
+
+[workspace.dependencies]
+clipshot-core = { path = "crates/clipshot-core" }
+# Minimum runtime versions are enforced here: never enable a newer feature.
+gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+log = { version = "0.4.35", features = ["std"] }
+gdk-wayland = { package = "gdk4-wayland", version = "0.11", features = ["v4_20"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1"
+# ashpd 0.13 and ksni 0.3 both use zbus 5 (ashpd 0.14 moved to zbus 6).
+# Both run on async-io, never tokio, so one zbus runtime serves the tree.
+ashpd = { version = "=0.13.13", default-features = false, features = ["async-io", "screenshot", "global_shortcuts"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "async-await", "async-await-macro"] }
+ksni = { version = "=0.3.8", default-features = false, features = ["async-io"] }
+# JPEG and WebP encoders in pure Rust (L15: never gdk-pixbuf). The WebP
+# encoder writes lossless files.
+jpeg-encoder = "0.7"
+image-webp = "0.2"
+
+[workspace.lints.cargo]
+# The workspace dependency list pins versions ahead of first use.
+unused_workspace_dependencies = "allow"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# Rule 6 of the build plan: failures become notifications, not panics.
+unwrap_used = "warn"
+expect_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

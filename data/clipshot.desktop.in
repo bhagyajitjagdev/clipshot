@@ -1,0 +1,24 @@
+[Desktop Entry]
+Type=Application
+Name=@NAME@
+Comment=Capture and annotate screenshots
+Exec="@BINARY@"
+Icon=@APP_ID@
+Terminal=false
+Categories=Utility;GTK;GNOME;
+Keywords=screenshot;capture;snip;annotate;
+StartupNotify=true
+DBusActivatable=true
+Actions=capture-region;capture-screen;preferences;
+
+[Desktop Action capture-region]
+Name=Capture Region
+Exec=gapplication action @APP_ID@ capture-region
+
+[Desktop Action capture-screen]
+Name=Capture Full Screen
+Exec=gapplication action @APP_ID@ capture-screen
+
+[Desktop Action preferences]
+Name=Preferences
+Exec=gapplication action @APP_ID@ preferences

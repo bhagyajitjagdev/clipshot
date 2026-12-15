@@ -1,0 +1,8 @@
+{
+  "uuid": "clipshot-windows@bhagyajitjagdev.github.io",
+  "name": "Clipshot Window Outlines",
+  "description": "Lets Clipshot outline the window under the pointer while you pick what to capture. It only reports where windows are: no titles, no contents, and it cannot move or close anything.",
+  "shell-version": ["49", "50", "51"],
+  "url": "https://github.com/bhagyajitjagdev/clipshot",
+  "version-name": "1.0"
+}

@@ -1,0 +1,57 @@
+# Maintainer: Bhagyajit Jagdev
+# Arch Linux package (task 9.4). Checked by reading; it is not built on
+# Fedora. Fill in sha256sums when the release tag exists.
+
+pkgbase=clipshot
+pkgname=(clipshot gnome-shell-extension-clipshot)
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Capture and annotate screenshots on GNOME"
+arch=('x86_64' 'aarch64')
+url="https://github.com/bhagyajitjagdev/clipshot"
+license=('MIT')
+makedepends=('cargo' 'appstream' 'desktop-file-utils')
+source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "$pkgbase-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$pkgbase-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    export CLIPSHOT_PROFILE=release
+    cargo build --frozen --release -p clipshot
+}
+
+check() {
+    cd "$pkgbase-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo test --frozen --workspace
+}
+
+package_clipshot() {
+    # Built against these minor versions; older ones do not start it (PK-09).
+    depends=('gtk4>=4.20' 'libadwaita>=1.8' 'xdg-desktop-portal')
+    optdepends=('gnome-shell-extension-clipshot: outline the window under the pointer'
+                'xdg-desktop-portal-gnome: screenshots on GNOME'
+                'wl-clipboard: copy from a notification with no Clipshot window open'
+                'tesseract: copy text from screenshots')
+    cd "$pkgbase-$pkgver"
+    make install-data DESTDIR="$pkgdir" PREFIX=/usr
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+
+package_gnome-shell-extension-clipshot() {
+    pkgdesc="GNOME Shell extension that lets Clipshot outline windows"
+    arch=('any')
+    depends=('gnome-shell')
+    local uuid=clipshot-windows@bhagyajitjagdev.github.io
+    cd "$pkgbase-$pkgver"
+    install -Dm644 -t "$pkgdir/usr/share/gnome-shell/extensions/$uuid" extension/metadata.json extension/extension.js
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

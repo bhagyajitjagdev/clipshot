@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Clipshot, development build: a screen card with the selected region lifted out of it,
+       leaving a recessed slot behind. -->
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3584e4"/>
+      <stop offset="1" stop-color="#1c71d8"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#62a0ea"/>
+      <stop offset="1" stop-color="#99c1f1"/>
+    </linearGradient>
+    <clipPath id="on-base">
+      <rect x="8" y="39" width="88" height="76" rx="12"/>
+    </clipPath>
+    <clipPath id="slot">
+      <rect x="16" y="49" width="68" height="50" rx="3"/>
+    </clipPath>
+    <clipPath id="picture">
+      <rect x="48" y="23" width="60" height="42" rx="1.5"/>
+    </clipPath>
+    <filter id="blur-lg" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="3"/>
+    </filter>
+    <filter id="blur-sm" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="1.2"/>
+    </filter>
+  </defs>
+
+  <!-- Ground shadow. -->
+  <rect x="12" y="49" width="80" height="70" rx="12" fill="#000" opacity=".3" filter="url(#blur-lg)"/>
+
+  <!-- The screen card: side, then face. -->
+  <rect x="8" y="45" width="88" height="70" rx="12" fill="#1a5fb4"/>
+  <rect x="8" y="39" width="88" height="70" rx="12" fill="url(#base)"/>
+
+  <!-- The slot the selection came out of. -->
+  <rect x="16" y="49" width="68" height="50" rx="3" fill="#164f9c"/>
+  <g clip-path="url(#slot)">
+    <rect x="16" y="49" width="68" height="4" fill="#103d7a"/>
+    <rect x="16" y="49" width="3" height="50" fill="#103d7a" opacity=".6"/>
+  </g>
+
+
+  <!-- Development build: striped band across the bottom of the card. -->
+  <clipPath id="card"><rect x="8" y="39" width="88" height="76" rx="12"/></clipPath>
+  <g clip-path="url(#card)">
+    <rect x="0" y="99" width="104" height="16" fill="#241f31"/>
+    <path d="M0 115l16-16h9L9 115zM20 115l16-16h9L29 115zM40 115l16-16h9L49 115zM60 115l16-16h9L69 115zM80 115l16-16h9L89 115z" fill="#f6d32d"/>
+  </g>
+
+  <!-- The lifted selection's shadow on the card. -->
+  <g clip-path="url(#on-base)">
+    <rect x="38" y="29" width="68" height="50" rx="3" fill="#000" opacity=".4" filter="url(#blur-lg)"/>
+  </g>
+
+  <!-- The lifted selection: soft edge, side, face, picture. -->
+  <rect x="44" y="19" width="68" height="53" rx="3" fill="#000" opacity=".35" filter="url(#blur-sm)"/>
+  <rect x="44" y="22" width="68" height="50" rx="3" fill="#c0bfbc"/>
+  <rect x="44" y="19" width="68" height="50" rx="3" fill="#fff"/>
+  <rect x="44.75" y="19.75" width="66.5" height="48.5" rx="2.4" fill="none" stroke="#000" stroke-opacity=".16" stroke-width="1.5"/>
+  <g clip-path="url(#picture)">
+    <rect x="48" y="23" width="60" height="42" fill="url(#sky)"/>
+    <circle cx="93" cy="36" r="7" fill="#f8e45c"/>
+    <path d="M48 54 Q62 42 78 51 T108 47 V65 H48 Z" fill="#57e389"/>
+    <path d="M48 61 Q68 49 87 58 T108 57 V65 H48 Z" fill="#2ec27e"/>
+  </g>
+
+  <!-- Round handles at its corners: side, ring, centre. -->
+  <g fill="#1a5fb4">
+    <circle cx="44" cy="20.5" r="8"/><circle cx="112" cy="20.5" r="8"/>
+    <circle cx="44" cy="70.5" r="8"/><circle cx="112" cy="70.5" r="8"/>
+  </g>
+  <g fill="#1c71d8">
+    <circle cx="44" cy="19" r="8"/><circle cx="112" cy="19" r="8"/>
+    <circle cx="44" cy="69" r="8"/><circle cx="112" cy="69" r="8"/>
+  </g>
+  <g fill="#fff">
+    <circle cx="44" cy="19" r="4.2"/><circle cx="112" cy="19" r="4.2"/>
+    <circle cx="44" cy="69" r="4.2"/><circle cx="112" cy="69" r="4.2"/>
+  </g>
+</svg>
