@@ -3,16 +3,29 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, development]
     tags: ['v*']
   pull_request:
 
-# A newer push to the same branch or pull request cancels the older run.
+# One run per branch: a newer push cancels the older run, and a branch's
+# push run and its pull request run count as the same branch.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
+  # The version agrees across its files; a pull request into main must
+  # carry a version that is not released yet (merging it releases it).
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: python3 tools/version.py check
+      - if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: python3 tools/version.py check --released
+
   lint:
     runs-on: ubuntu-latest
     container: fedora:44
